@@ -8,6 +8,9 @@
 #include "primitives/block.h"
 #include "test/test_bitcoin.h"
 #include "utiltime.h"
+#include "utilstrencodings.h"
+#include "streams.h"
+#include "version.h"
 
 #include <cstdio>
 
@@ -62,6 +65,45 @@ BOOST_AUTO_TEST_CASE(May15)
     }
 
     SetMockTime(0);
+}
+
+// Freeze the legacy wire distinctions before introducing modern adapters.
+BOOST_AUTO_TEST_CASE(sestovi_legacy_wire_contract)
+{
+    CMutableTransaction tx;
+    tx.nVersion = 1;
+    tx.nTime = 0x01020304;
+    tx.nLockTime = 0;
+    CDataStream v1(SER_NETWORK, PROTOCOL_VERSION);
+    v1 << tx;
+    BOOST_CHECK_EQUAL(HexStr(v1.begin(), v1.end()), "0100000004030201000000000000");
+    const uint256 old_hash = tx.GetHash();
+    tx.nTime++;
+    BOOST_CHECK(tx.GetHash() != old_hash);
+    tx.nVersion = 2;
+    CDataStream v2(SER_NETWORK, PROTOCOL_VERSION);
+    v2 << tx;
+    BOOST_CHECK_EQUAL(HexStr(v2.begin(), v2.end()), "02000000000000000000");
+    const uint256 new_hash = tx.GetHash();
+    tx.nTime++;
+    BOOST_CHECK(tx.GetHash() == new_hash);
+    CMutableTransaction decoded;
+    v2 >> decoded;
+    BOOST_CHECK_EQUAL(decoded.nTime, 0U);
+    BOOST_CHECK(v2.empty());
+
+    CBlock block;
+    block.nVersion = 7;
+    block.vchBlockSig.push_back(0xab);
+    CDataStream wire(SER_NETWORK, PROTOCOL_VERSION);
+    wire << block;
+    BOOST_REQUIRE_EQUAL(wire.size(), 83U);
+    CBlock restored;
+    wire >> restored;
+    BOOST_REQUIRE_EQUAL(restored.vchBlockSig.size(), 1U);
+    BOOST_CHECK_EQUAL(restored.vchBlockSig[0], 0xabU);
+    BOOST_CHECK(wire.empty());
+    BOOST_CHECK(restored.GetHash() == block.GetHash());
 }
 
 BOOST_AUTO_TEST_SUITE_END()
