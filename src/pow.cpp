@@ -30,11 +30,11 @@ static arith_uint256 GetTargetLimit(int64_t nTime, const Consensus::Params& para
 
 unsigned int GetNextTargetRequired(const CBlockIndex* pindexLast, const CBlockHeader *pblock, const Consensus::Params& params, bool fProofOfStake)
 {
-    unsigned int nTargetLimit = GetTargetLimit(pindexLast->GetBlockTime(), params, fProofOfStake).GetCompact();
-
-    // Genesis block
+    // Genesis block: no previous index exists.
     if (pindexLast == NULL)
         return UintToArith256(params.powLimit).GetCompact();
+
+    unsigned int nTargetLimit = GetTargetLimit(pindexLast->GetBlockTime(), params, fProofOfStake).GetCompact();
 
     const CBlockIndex* pindexPrev = GetLastBlockIndex(pindexLast, fProofOfStake);
 
