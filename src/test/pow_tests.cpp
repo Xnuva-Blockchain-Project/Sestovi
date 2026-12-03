@@ -2,6 +2,7 @@
 // Distributed under the MIT/X11 software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include "arith_uint256.h"
 #include "chain.h"
 #include "chainparams.h"
 #include "pow.h"
@@ -14,6 +15,16 @@
 using namespace std;
 
 BOOST_FIXTURE_TEST_SUITE(pow_tests, BasicTestingSetup)
+
+// A missing previous block must return the genesis PoW limit without dereferencing it.
+BOOST_AUTO_TEST_CASE(sestovi_genesis_target_no_parent)
+{
+    SelectParams(CBaseChainParams::MAIN);
+    const Consensus::Params& params = Params().GetConsensus();
+    const unsigned int expected = UintToArith256(params.powLimit).GetCompact();
+    BOOST_CHECK_EQUAL(GetNextTargetRequired(NULL, NULL, params, false), expected);
+    BOOST_CHECK_EQUAL(GetNextTargetRequired(NULL, NULL, params, true), expected);
+}
 
 /* Test calculation of next difficulty target with no constraints applying */
 BOOST_AUTO_TEST_CASE(get_next_work)
