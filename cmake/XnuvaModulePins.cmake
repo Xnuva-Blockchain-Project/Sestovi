@@ -23,3 +23,6 @@ set(XNUVA_MERKLE_REVISION "1ca06017b4e6773e5cd6be22668e4781c8d82c14")
 # The standalone QuantumShield repository is still research-only; do not
 # track a moving branch or treat this Aurzola snapshot as Sestovi consensus.
 set(XNUVA_QUANTUMSHIELD_REFERENCE_REVISION "ce208f007423e7e5b3361796c6b9f96e65bb29df")
+
+# Shared PoS design reference only: this revision contains no native engine.
+set(XNUVA_POS_DESIGN_REVISION "a9908110a2807980ac5326bd1c84efa04b6fe593")
