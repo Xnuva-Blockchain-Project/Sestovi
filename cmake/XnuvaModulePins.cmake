@@ -26,3 +26,6 @@ set(XNUVA_QUANTUMSHIELD_REFERENCE_REVISION "ce208f007423e7e5b3361796c6b9f96e65bb
 
 # Shared PoS design reference only: this revision contains no native engine.
 set(XNUVA_POS_DESIGN_REVISION "a9908110a2807980ac5326bd1c84efa04b6fe593")
+
+# Native legacy serialization/timestamp candidate; independent CI and core replay pending.
+set(XNUVA_POS_REVISION "ba8c985250cbf1b2a463f747b196c37a15712ec0")
