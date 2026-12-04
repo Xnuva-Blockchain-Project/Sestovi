@@ -1,0 +1,40 @@
+name: Sestovi native coinstake and signature qualification
+on:
+  push:
+    branches: [development/profundus]
+    paths:
+      - 'src/**'
+      - 'modules/pos'
+      - 'configure.ac'
+      - '.github/workflows/sestovi-pos-core.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-24.04
+    container: debian:bullseye
+    timeout-minutes: 50
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git build-essential autoconf automake libtool pkg-config bsdmainutils python3 libboost-all-dev libevent-dev libssl-dev libdb++-dev
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - name: Verify shared PoS revision
+        run: |
+          expected="$(sed -n 's/^set(XNUVA_POS_REVISION "\([0-9a-f]*\)")$/\1/p' cmake/XnuvaModulePins.cmake)"
+          test "${#expected}" -eq 40
+          test "$(git -C modules/pos rev-parse HEAD)" = "$expected"
+      - name: Configure legacy native core
+        run: |
+          ./autogen.sh
+          ./configure --without-gui --disable-wallet --without-miniupnpc --disable-zmq --enable-tests --disable-bench --disable-man --disable-ccache
+      - name: Compile native test binary
+        run: make -C src -j2 test/test_zeus
+      - name: Execute native coinstake signatures and historical compatibility checks
+        run: |
+          src/test/test_zeus --run_test=pos_native_tests --log_level=test_suite
+          src/test/test_zeus --run_test=CheckBlock_tests/sestovi_legacy_wire_contract,pow_tests/sestovi_genesis_target_no_parent --log_level=test_suite

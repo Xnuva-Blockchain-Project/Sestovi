@@ -148,6 +148,7 @@ BITCOIN_CORE_H = \
   policy/fees.h \
   policy/policy.h \
   pos.h \
+  pos_shared.h \
   pow.h \
   prevector.h \
   primitives/block.h \
