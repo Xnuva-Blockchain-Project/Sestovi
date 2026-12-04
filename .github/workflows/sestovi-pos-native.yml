@@ -2,6 +2,14 @@ name: Sestovi native PoS equivalence
 on:
   push:
     branches: [development/profundus]
+    # Only changes to actual equivalence inputs trigger automatic retests.
+    # Workflow-only changes can be tested with workflow_dispatch.
+    paths:
+      - 'src/**'
+      - 'modules/pos'
+      - '.gitmodules'
+      - 'cmake/XnuvaModulePins.cmake'
+      - 'programme/qualification/sestovi-profundus/pos_native.cpp'
   workflow_dispatch:
 permissions:
   contents: read

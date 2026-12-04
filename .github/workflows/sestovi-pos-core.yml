@@ -16,9 +16,20 @@ jobs:
     container: debian:bullseye
     timeout-minutes: 50
     steps:
-      - run: |
-          apt-get update
-          apt-get install -y --no-install-recommends ca-certificates git build-essential autoconf automake libtool pkg-config bsdmainutils python3 libboost-all-dev libevent-dev libssl-dev libdb++-dev
+      - name: Install legacy diagnostic dependencies from signed historical snapshots
+        run: |
+          # Bullseye LTS ended 2026-08-31. This is a disposable legacy
+          # diagnostic environment, not a production toolchain.
+          # Disable expiry checks only for these fixed historical indexes;
+          # retain apt signature and package hash verification.
+          rm -f /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources
+          printf '%s\n' \
+            'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/20260831T235959Z/ bullseye main' \
+            'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian-security/20260831T235959Z/ bullseye-security main' \
+            > /etc/apt/sources.list
+          rm -rf /var/lib/apt/lists/*
+          apt-get -o Acquire::Retries=3 update
+          apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates git build-essential autoconf automake libtool pkg-config bsdmainutils python3 libboost-all-dev libevent-dev libssl-dev libdb++-dev
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
