@@ -1,0 +1,25 @@
+name: Sestovi native PoS equivalence
+on:
+  push:
+    branches: [development/profundus]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - name: Verify immutable shared module
+        run: |
+          expected="$(sed -n 's/^set(XNUVA_POS_REVISION "\([0-9a-f]*\)")$/\1/p' cmake/XnuvaModulePins.cmake)"
+          test "${#expected}" -eq 40
+          test "$(git -C modules/pos rev-parse HEAD)" = "$expected"
+          test "$(git ls-tree HEAD modules/pos | cut -f1 | awk '{print $3}')" = "$expected"
+      - name: Compile and execute actual legacy arithmetic and hash adapter
+        run: |
+          g++ -std=c++11 -O2 -ffunction-sections -fdata-sections -DHAVE_ENDIAN_H -DHAVE_BYTESWAP_H -Isrc programme/qualification/sestovi-profundus/pos_native.cpp src/arith_uint256.cpp src/crypto/sha256.cpp -Wl,--gc-sections -o /tmp/sestovi-pos-native
+          /tmp/sestovi-pos-native

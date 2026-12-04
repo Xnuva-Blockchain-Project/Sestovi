@@ -1,0 +1,3 @@
+[submodule "modules/pos"]
+	path = modules/pos
+	url = https://github.com/Xnuva-Blockchain-Project/Xnuva-Proof-of-Stake-Engine.git

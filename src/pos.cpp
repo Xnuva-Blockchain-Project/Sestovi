@@ -7,6 +7,7 @@
 // Copyright (c) 2016-2018 The Qtum developers
 
 #include "pos.h"
+#include "pos_shared.h"
 
 #include "chain.h"
 #include "chainparams.h"
@@ -29,19 +30,14 @@ uint256 ComputeStakeModifier(const CBlockIndex* pindexPrev, const uint256& kerne
     if (!pindexPrev)
         return uint256(); // genesis block's modifier is 0
 
-    CHashWriter ss(SER_GETHASH, 0);
-    ss << kernel << pindexPrev->nStakeModifier;
-    return ss.GetHash();
+    return sestovi_pos::modifier_hash(kernel, pindexPrev->nStakeModifier);
 }
 
 // Check whether the coinstake timestamp meets protocol
 bool CheckCoinStakeTimestamp(int64_t nTimeBlock, int64_t nTimeTx)
 {
     const Consensus::Params& params = Params().GetConsensus();
-    if (params.IsProtocolV2(nTimeBlock))
-        return (nTimeBlock == nTimeTx) && ((nTimeTx & params.nStakeTimestampMask) == 0);
-    else
-        return (nTimeBlock == nTimeTx);
+    return xnuva::pos::legacy_timestamp(nTimeBlock, nTimeTx, params.IsProtocolV2(nTimeBlock), params.nStakeTimestampMask);
 }
 
 // Simplified version of CheckCoinStakeTimestamp() to check header-only timestamp
@@ -73,28 +69,17 @@ bool CheckStakeKernelHash(const CBlockIndex* pindexPrev, unsigned int nBits, uin
 {
     if (!pindexPrev)
         return false;
-    if (nTimeTx < blockFromTime)  // Transaction timestamp violation
+    if (!xnuva::pos::legacy_kernel_time(blockFromTime, nTimeTx))
         return error("CheckStakeKernelHash() : nTime violation");
 
-    // Base target
     arith_uint256 bnTarget;
-    bnTarget.SetCompact(nBits);
-
-    // Weighted target
-    int64_t nValueIn = prevoutValue;
-    if (nValueIn == 0)
+    if (!xnuva::pos::legacy_weighted_target(nBits, prevoutValue, bnTarget))
         return error("CheckStakeKernelHash() : nValueIn = 0");
-    arith_uint256 bnWeight = arith_uint256(nValueIn);
-    bnTarget *= bnWeight;
 
     uint256 nStakeModifier = pindexPrev->nStakeModifier;
 
     // Calculate hash
-    CHashWriter ss(SER_GETHASH, 0);
-    ss << nStakeModifier;
-    ss << blockFromTime << prevout.hash << prevout.n << nTimeTx;
-
-    uint256 hashProofOfStake = ss.GetHash();
+    uint256 hashProofOfStake = sestovi_pos::kernel_hash(nStakeModifier, blockFromTime, prevout.hash, prevout.n, nTimeTx);
 
     if (fPrintProofOfStake)
     {
@@ -105,7 +90,7 @@ bool CheckStakeKernelHash(const CBlockIndex* pindexPrev, unsigned int nBits, uin
     }
 
     // Now check if proof-of-stake hash meets target protocol
-    if (UintToArith256(hashProofOfStake) > bnTarget)
+    if (!xnuva::pos::legacy_target_accepts(UintToArith256(hashProofOfStake), bnTarget))
         return false;
 
     if (fDebug && !fPrintProofOfStake)
@@ -122,6 +107,8 @@ bool CheckStakeKernelHash(const CBlockIndex* pindexPrev, unsigned int nBits, uin
 // Check kernel hash target and coinstake signature
 bool CheckProofOfStake(CBlockIndex* pindexPrev, const CTransaction& tx, unsigned int nBits, CValidationState& state, unsigned int nTimeTx)
 {
+    if (!pindexPrev)
+        return false;
     if (!tx.IsCoinStake())
         return error("CheckProofOfStake() : called on non-coinstake %s", tx.GetHash().ToString());
 
@@ -147,7 +134,7 @@ bool CheckProofOfStake(CBlockIndex* pindexPrev, const CTransaction& tx, unsigned
 
     // Min age requirement
     CBlockIndex* pblockindex = mapBlockIndex[hashBlock];
-    if (pindexPrev->nHeight + 1 - pblockindex->nHeight < Params().GetConsensus().nCoinbaseMaturity){
+    if (!xnuva::pos::legacy_mature(pindexPrev->nHeight, pblockindex->nHeight, Params().GetConsensus().nCoinbaseMaturity)){
         return state.DoS(100, error("CheckProofOfStake() : stake prevout is not mature, expecting %i and only matured to %i", Params().GetConsensus().nCoinbaseMaturity, pindexPrev->nHeight + 1 - mapBlockIndex[hashBlock]->nHeight));
     }
 
@@ -195,7 +182,7 @@ bool CheckKernel(CBlockIndex* pindexPrev, unsigned int nBits, uint32_t nTime, co
         }
 
         CBlockIndex* pblockindex = mapBlockIndex[hashBlock];
-        if (pindexPrev->nHeight + 1 - pblockindex->nHeight < Params().GetConsensus().nCoinbaseMaturity){
+        if (!xnuva::pos::legacy_mature(pindexPrev->nHeight, pblockindex->nHeight, Params().GetConsensus().nCoinbaseMaturity)){
             LogPrintf("CheckKernel() : stake prevout is not mature in block %s\n", hashBlock.ToString());
             return false;
         }
@@ -237,7 +224,7 @@ void CacheKernel(std::map<COutPoint, CStakeCache>& cache, const COutPoint& prevo
     }
 
     CBlockIndex* pblockindex = mapBlockIndex[hashBlock];
-    if (pindexPrev->nHeight + 1 - pblockindex->nHeight < Params().GetConsensus().nCoinbaseMaturity){
+    if (!xnuva::pos::legacy_mature(pindexPrev->nHeight, pblockindex->nHeight, Params().GetConsensus().nCoinbaseMaturity)){
         LogPrintf("CheckKernel() : stake prevout is not mature in block %s\n", hashBlock.ToString());
         return;
     }
