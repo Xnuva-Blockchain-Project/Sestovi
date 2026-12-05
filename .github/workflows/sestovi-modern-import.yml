@@ -1,0 +1,141 @@
+name: SEST-P11A pinned modern hybrid source import
+on:
+  push:
+    branches: [development/sestovi-modern-core]
+    paths: ['.github/workflows/sestovi-modern-import.yml']
+permissions:
+  contents: write
+concurrency:
+  group: sestovi-modern-import
+  cancel-in-progress: false
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+      - name: Import pinned donor and apply historical Sestovi identity overlay
+        shell: bash
+        run: |
+          set -euo pipefail
+          DONOR=70c41b2b604f3ef6723ea79f22e1472ab59a1c57
+          LEGACY=ea62712d47f6947f1e6d41134dc7e5ce5d7146f2
+          test "$(git branch --show-current)" = development/sestovi-modern-core
+          git merge-base --is-ancestor "$LEGACY" HEAD
+          test ! -e sestovi-core
+          git fetch --no-tags --depth=1 https://github.com/Xnuva-Blockchain-Project/Asveru.git "$DONOR"
+          test "$(git rev-parse FETCH_HEAD)" = "$DONOR"
+          git read-tree --prefix=sestovi-core/ -u "$DONOR:asveru-core"
+          git diff --cached --quiet "$LEGACY" -- src cmake modules
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          legacy = Path('src/chainparams.cpp').read_text()
+          p = Path('sestovi-core/src/kernel/chainparams.cpp')
+          s = p.read_text()
+          def replace(old, new, count=1):
+              global s
+              if s.count(old) != count:
+                  raise SystemExit(f'Unexpected donor shape: {old!r}: {s.count(old)}')
+              s = s.replace(old, new)
+
+          def require_legacy(value):
+              if value not in legacy:
+                  raise SystemExit(f'Historical source mismatch: {value}')
+
+          for value in ['1738936389, 955918', '1738936389, 53947',
+                        '000007a830306520fa2efc02258706ec6bac5514f6396b9313df676ac498e8ee',
+                        '00000197072768a59596da0ad6579421bc820ad3a2a8056647705812f3bb4fb0',
+                        'f4dec70165441cbaef0a157c82321b594277f0c080021f5d5edf954dec3012b7',
+                        'nDefaultPort = 22396', 'nDefaultPort = 32396',
+                        'nLastPOWBlock = 1000000;', 'cashaddrPrefix = "zeus"',
+                        'cashaddrPrefix = "zustest"', 'cashaddrPrefix = "zusreg"']:
+              require_legacy(value)
+
+          replace('1739371451', '1738936389', 2)
+          replace('12 02 2025 The last thing remaining was hope',
+                  'The Telegraph 06 02 2025 Britain is inexorably heading for bankruptcy')
+          replace('ce5b6c5f10dcef789266b8c446915af0da47ab10a2572cd226b7055559a44a37',
+                  'f4dec70165441cbaef0a157c82321b594277f0c080021f5d5edf954dec3012b7')
+          replace('main ? 547879U : 9339U', 'main ? 955918U : 53947U')
+          replace('00000270333dc42277a321c31bf0107115d8d6b551279e4c13c187a36ec6e133',
+                  '000007a830306520fa2efc02258706ec6bac5514f6396b9313df676ac498e8ee')
+          replace('00006df14898b89ab69bee0a544e010b26b946c030060d2d363f0f3f3c570db3',
+                  '00000197072768a59596da0ad6579421bc820ad3a2a8056647705812f3bb4fb0')
+          replace('consensus.nPowTargetSpacing = 120;', 'consensus.nPowTargetSpacing = 300;')
+          replace('consensus.asveru_spacing_v1 = reg ? 64 : 120;',
+                  'consensus.asveru_spacing_v1 = reg ? 64 : 300;\n'
+                  '        consensus.asveru_negative_fix_time = 1738936389;\n'
+                  '        consensus.asveru_protocol_v2_time = 1738936390;\n'
+                  '        consensus.asveru_protocol_v3_time = 1738936391;\n'
+                  '        consensus.asveru_stake_timestamp_mask = 15;')
+          replace('1739371454LL', '1738936392LL')
+          replace('main ? 100000000 : reg ? 1000 : 0x7fffffff',
+                  'main ? 1000000 : reg ? 1000 : 0x7fffffff')
+          replace('{0x7b,0x85,0xa5,0xdc}', '{0x75,0x80,0x3c,0xc0}')
+          replace('{0x7b,0x85,0xa5,0x06}', '{0x75,0x80,0x3c,0x06}')
+          replace('{0xfb,0xfa,0x73,0xff}', '{0xf1,0xf4,0x5a,0x63}')
+          replace('nDefaultPort = 22536;', 'nDefaultPort = 22396;')
+          replace('nDefaultPort = 32536;', 'nDefaultPort = 32396;')
+          replace('base58Prefixes[PUBKEY_ADDRESS] = {40};', 'base58Prefixes[PUBKEY_ADDRESS] = {80};')
+          replace('base58Prefixes[SCRIPT_ADDRESS] = {41};', 'base58Prefixes[SCRIPT_ADDRESS] = {81};')
+          replace('base58Prefixes[SCRIPT_ADDRESS2] = {41};', 'base58Prefixes[SCRIPT_ADDRESS2] = {81};')
+          replace('main || reg ? 168 : 239', 'main || reg ? 208 : 239')
+          replace('main ? "hopium" : reg ? "hopereg" : "hopetest"',
+                  'main ? "zeus" : reg ? "zusreg" : "zustest"')
+          # Internal donor symbols are retained elsewhere until consumer audit.
+          s = s.replace('CreateHopiumGenesisBlock', 'CreateSestoviGenesisBlock')
+          s = s.replace('CHopiumParams', 'CSestoviParams')
+          s = s.replace('Hopium genesis', 'Sestovi genesis')
+          s = s.replace('Unsupported Hopium chain type', 'Unsupported Sestovi chain type')
+          p.write_text(s)
+
+          # This is a source import, not a qualified client. Fail closed if
+          # someone attempts to configure this imported core before integration.
+          cmake = Path('sestovi-core/CMakeLists.txt')
+          original = cmake.read_text()
+          cmake.write_text('message(FATAL_ERROR "SEST-P11A source staging only: identity consumers, module pins, monetary rules and production preflight require integration review")\n' + original)
+
+          docs = Path('docs/SEST-P11A-modern-hybrid-import.md')
+          docs.parent.mkdir(exist_ok=True)
+          docs.write_text("""# SEST-P11A modern hybrid source staging
+
+          Legacy qualified baseline: ea62712d47f6947f1e6d41134dc7e5ce5d7146f2
+          Asveru donor: 70c41b2b604f3ef6723ea79f22e1472ab59a1c57
+          Imported tree: asveru-core -> sestovi-core.
+
+          Historical Sestovi genesis, timestamp rules, spacing, address prefixes,
+          network magic and ports are overlaid from the legacy source. This is
+          source-level evidence only, not executable genesis qualification.
+          The legacy tree and all existing module pins remain untouched.
+
+          Reuse the modern hybrid validation, RandomX, mining, wallet,
+          Quantum Shield, resilience and regression infrastructure. Do not
+          treat the inherited Asveru monetary, activation, seed, or branding
+          consumers as Sestovi policy. Donor internal symbols are temporary.
+
+          The imported core is deliberately not buildable until the staging
+          guard is removed in a reviewed integration commit. No production
+          feature has been disabled in the existing client. No deployment,
+          mining service change, or T620 testing is authorised.
+
+          Next gate: audit native historical subsidy and dev-fund consumers,
+          script flags and time rules, branch-specific stake provenance,
+          module pin differences (including shared PoS), and contextual genesis
+          handling. Preserve the Sestovi historical wallet and wire contract.
+          Resolve approved forward activation and canonical chain anchors before
+          production configuration; run only missing or materially changed
+          tests on the modern client.
+          """)
+          PY
+          git add -- sestovi-core docs/SEST-P11A-modern-hybrid-import.md
+          git diff --cached --quiet "$LEGACY" -- src cmake modules
+          git diff --cached --check -- sestovi-core/src/kernel/chainparams.cpp docs/SEST-P11A-modern-hybrid-import.md
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'SEST-P11A: import pinned modern hybrid foundation and historical Sestovi identity [skip ci]'
+          git push origin HEAD:refs/heads/development/sestovi-modern-core
+          git rev-parse HEAD
