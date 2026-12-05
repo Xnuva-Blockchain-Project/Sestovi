@@ -1,0 +1,156 @@
+name: SEST-P11B historical native consumer reconciliation
+on:
+  push:
+    branches: [development/sestovi-modern-core]
+    paths: ['.github/workflows/sestovi-historical-consumers.yml']
+permissions:
+  contents: write
+concurrency:
+  group: sestovi-modern-import
+  cancel-in-progress: false
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+      - name: Reconcile historical consumers and qualify monetary boundary helper
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE=62d0e01b6b9a623463a02afecb5a338a3bcccb29
+          test "$(git branch --show-current)" = development/sestovi-modern-core
+          git merge-base --is-ancestor "$BASE" HEAD
+          python3 - <<'PY'
+          from pathlib import Path
+          root = Path('sestovi-core/src')
+          def edit(path, transform):
+              p = root / path
+              old = p.read_text()
+              new = transform(old)
+              if new == old:
+                  raise SystemExit(f'Expected source change absent: {path}')
+              p.write_text(new)
+          def replace(s, old, new):
+              if s.count(old) != 1:
+                  raise SystemExit(f'Expected exactly one source match: {old}')
+              return s.replace(old, new)
+
+          legacy = Path('src/main.cpp').read_text()
+          assert 'return 40 * COIN;' in legacy
+          assert 'return COIN * 14;' in legacy
+          assert 'if (nHeight > Params().GetConsensus().nLastPOWBlock)' in legacy
+          assert 'MAX_MONEY = std::numeric_limits<int64_t>::max()' in Path('src/amount.h').read_text()
+
+          # Preserve historical amount range; the existing checked arithmetic
+          # must remain in use. The amount ceiling is not an issuance cap.
+          edit('consensus/amount.h', lambda s: replace(
+              replace(s, '#include <cstdint>', '#include <cstdint>\n#include <limits>'),
+              '4200000LL * COIN', 'std::numeric_limits<CAmount>::max()'))
+
+          for name in ['consensus/params.h', 'consensus/asveru_hybrid_target.h',
+                       'consensus/asveru_stake_validation.h', 'validation.cpp']:
+              edit(name, lambda s: s.replace('1739371451', '1738936389')
+                   .replace('1739371452', '1738936390')
+                   .replace('1739371453', '1738936391')
+                   .replace('1739371454', '1738936392'))
+
+          # Use a shared historical schedule helper, not Aurzola's subsidy.
+          # PoW endpoint is enforced by block validation independently.
+          (root / 'consensus/sestovi_historical_rewards.h').write_text("""// SPDX-License-Identifier: MIT
+          #pragma once
+          #include <consensus/amount.h>
+          namespace sestovi::monetary {
+          constexpr CAmount WorkSubsidy() noexcept { return 40 * COIN; }
+          constexpr CAmount StakeSubsidy(int height, int last_pow_height) noexcept
+          {
+              return height > last_pow_height ? 0 : 14 * COIN;
+          }
+          } // namespace sestovi::monetary
+          """)
+          p = root / 'validation.cpp'
+          s = p.read_text()
+          s = replace(s, '#include <consensus/amount.h>',
+              '#include <consensus/amount.h>\n#include <consensus/sestovi_historical_rewards.h>')
+          s = replace(s, 'return aurzola::monetary::GetBlockSubsidy(nHeight, consensusParams);',
+              '// The historical work subsidy is constant; its endpoint is contextual.\n'
+              '    (void)nHeight;\n    (void)consensusParams;\n    return sestovi::monetary::WorkSubsidy();')
+          # Genesis has no predecessor. Never dereference one, and do not
+          # accept an arbitrary block merely because a predecessor is absent.
+          anchor = '    const int nHeight = pindexPrev == nullptr ? 0 : pindexPrev->nHeight + 1;\n\n    // Enforce BIP113 (Median Time Past).'
+          s = replace(s, anchor,
+              '    if (!pindexPrev) {\n'
+              '        if (block.GetHash() != chainman.GetConsensus().hashGenesisBlock)\n'
+              '            return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-genesis-identity");\n'
+              '        if (!CheckMerkleRoot(block, state)) return false;\n'
+              '        return CheckWitnessMalleation(block, false, state);\n'
+              '    }\n'
+              '    const int nHeight = pindexPrev->nHeight + 1;\n\n    // Enforce BIP113 (Median Time Past).')
+          p.write_text(s)
+
+          # The donor's global default should also describe Sestovi, while
+          # per-network constructors retain their historical overrides.
+          edit('consensus/params.h', lambda s: replace(
+              replace(s, 'asveru_spacing_v1{120}', 'asveru_spacing_v1{300}'),
+              'asveru_last_pow_height{100000000}', 'asveru_last_pow_height{1000000}'))
+
+          # Keep the import guard: ordinary input-fee validation currently
+          # rejects positive coinstake issuance, and the donor Coin schema
+          # lacks persistent coinstake maturity. Those must be fixed together.
+          assert 'SEST-P11A source staging only' in Path('sestovi-core/CMakeLists.txt').read_text()
+          doc = Path('docs/SEST-P11B-historical-consumers.md')
+          doc.write_text("""# SEST-P11B historical consumer reconciliation
+
+          Historical legacy rules: 40 SEZQ PoW subsidy; 14 SEZQ PoS subsidy
+          through the configured historical PoW endpoint, then zero PoS
+          subsidy. No future tail emission or RandomX activation is selected.
+          The legacy amount sanity limit is signed int64 maximum, not an
+          issuance target. Preserve checked arithmetic.
+
+          The staging source now restores the historical amount range and
+          PoW subsidy consumer, replaces foreign timestamp constants in
+          hybrid validation, and guards contextual genesis against null
+          predecessor with identity, Merkle and no-witness checks.
+
+          Only the standalone monetary boundary helper is compiled here;
+          native integration and actual genesis regression remain unverified.
+          Existing legacy qualification evidence is preserved.
+
+          Blocking native integration: ordinary fee validation rejects positive
+          coinstake issuance; Coin lacks coinstake maturity metadata and uses
+          donor maturity 20. Port legacy reward/fee distinction and per-network
+          maturity to ConnectBlock, mempool, UTXO serialization and undo as a
+          single change. Audit script flags (legacy DERKEY differs from modern
+          STRICTENC), historical timestamps, locktime, donor wallet/miner/RPC
+          consumers and pinned PoS revision before removing the source guard.
+          No deployment, consensus activation, monetary-policy change or
+          production feature removal is authorised by this source staging.
+          """)
+          PY
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          cat > "$tmp/rewards.cpp" <<'CPP'
+          #include <consensus/sestovi_historical_rewards.h>
+          #include <limits>
+          using namespace sestovi::monetary;
+          static_assert(WorkSubsidy() == 4000000000LL);
+          static_assert(StakeSubsidy(999999, 1000000) == 1400000000LL);
+          static_assert(StakeSubsidy(1000000, 1000000) == 1400000000LL);
+          static_assert(StakeSubsidy(1000001, 1000000) == 0);
+          static_assert(StakeSubsidy(1000, 1000) == 1400000000LL);
+          static_assert(StakeSubsidy(1001, 1000) == 0);
+          static_assert(MAX_MONEY == std::numeric_limits<CAmount>::max());
+          static_assert(!xnuva::amount::CheckedAdd(MAX_MONEY, 1, MAX_MONEY));
+          int main() { return MoneyRange(MAX_MONEY) && !MoneyRange(-1) ? 0 : 1; }
+          CPP
+          g++ -std=c++20 -Wall -Wextra -Werror -I sestovi-core/src "$tmp/rewards.cpp" -o "$tmp/rewards"
+          "$tmp/rewards"
+          git add sestovi-core/src docs/SEST-P11B-historical-consumers.md
+          git diff --cached --check
+          git diff --cached --quiet "$BASE" -- src cmake modules
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'SEST-P11B: reconcile historical amount, work subsidy, protocol time and genesis consumers [skip ci]'
+          git push origin HEAD:refs/heads/development/sestovi-modern-core
