@@ -57,20 +57,8 @@ jobs:
           ./configure --without-gui --enable-wallet --with-incompatible-bdb --without-miniupnpc --disable-zmq --enable-tests --disable-bench --disable-man --disable-ccache
       - name: Fail-fast native diagnostic configuration preflight
         run: |
-          grep -Eq '^#define ENABLE_WALLET 1      - name: Compile native test binary
-        run: make -C src -j2 test/test_zeus
-      - name: Execute native coinstake signatures and historical compatibility checks
-        run: |
-          src/test/test_zeus --run_test=pos_native_tests --log_level=test_suite
-          src/test/test_zeus --run_test=CheckBlock_tests/sestovi_legacy_wire_contract,pow_tests/sestovi_genesis_target_no_parent --log_level=test_suite
- src/config/bitcoin-config.h
-          grep -Eq '^#define USE_BDB 1      - name: Compile native test binary
-        run: make -C src -j2 test/test_zeus
-      - name: Execute native coinstake signatures and historical compatibility checks
-        run: |
-          src/test/test_zeus --run_test=pos_native_tests --log_level=test_suite
-          src/test/test_zeus --run_test=CheckBlock_tests/sestovi_legacy_wire_contract,pow_tests/sestovi_genesis_target_no_parent --log_level=test_suite
- src/config/bitcoin-config.h
+          grep -Eq '^#define ENABLE_WALLET 1$' src/config/bitcoin-config.h
+          grep -Eq '^#define USE_BDB 1$' src/config/bitcoin-config.h
           grep -Eq '^[[:space:]]*rpc/mining\.cpp([[:space:]]|$)' src/Makefile.am
           grep -Eq '^BDB_LIBS[[:space:]]*=[[:space:]]*-l' src/Makefile
           echo 'Legacy diagnostic only: wallet and BDB enabled; native mining RPC retained.'
