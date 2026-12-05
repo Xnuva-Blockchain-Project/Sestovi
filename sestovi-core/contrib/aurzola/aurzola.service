@@ -1,0 +1,22 @@
+[Unit]
+Description=Aurzola Core headless node
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=aurzola
+Group=aurzola
+ExecStart=/opt/aurzola/bin/aurzolad -conf=/etc/aurzola/aurzola.conf -datadir=/srv/coins/aurzola/data -printtoconsole=1
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=300
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/srv/coins/aurzola/data
+
+[Install]
+WantedBy=multi-user.target

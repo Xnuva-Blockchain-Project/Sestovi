@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: MIT
+// Compatibility template for older build tooling.
+#pragma once
+#include <xnuva-build-config.h>

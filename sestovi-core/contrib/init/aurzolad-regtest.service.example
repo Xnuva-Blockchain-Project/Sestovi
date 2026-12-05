@@ -1,0 +1,27 @@
+# Copyright (c) 2026 The XNUVA Blockchain Project
+# Distributed under the MIT software license, see COPYING.
+# Development example ONLY. Do not install over an existing service.
+# Provision the dedicated service account and empty configuration first.
+[Unit]
+Description=Aurzola Core isolated regtest candidate
+After=network.target
+
+[Service]
+Type=exec
+User=aurzola
+Group=aurzola
+ConfigurationDirectory=aurzola-regtest
+ConfigurationDirectoryMode=0750
+StateDirectory=aurzola-regtest
+StateDirectoryMode=0700
+ExecStart=/usr/local/bin/aurzolad -regtest -daemon=0 -conf=/etc/aurzola-regtest/aurzola.conf -datadir=/var/lib/aurzola-regtest -listen=0 -connect=0 -dnsseed=0
+Restart=no
+TimeoutStopSec=600
+UMask=0077
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

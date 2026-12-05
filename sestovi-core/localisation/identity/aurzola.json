@@ -1,0 +1,21 @@
+{
+    "schema_version": 1,
+    "project_id": "aurzola",
+    "project_name": "Aurzola",
+    "application_name": "Aurzola Core",
+    "organisation": "XNUVA Blockchain Project",
+    "ticker": "AUZV",
+    "base_unit_singular": "Princeps",
+    "base_unit_plural": "Principes",
+    "executables": {
+        "launcher": "aurzola",
+        "daemon": "aurzolad",
+        "cli": "aurzola-cli",
+        "gui": "aurzola-qt",
+        "wallet": "aurzola-wallet",
+        "transaction": "aurzola-tx",
+        "utility": "aurzola-util"
+    },
+    "payment_uri_label": "aurzola:",
+    "fallback_language": "en"
+}

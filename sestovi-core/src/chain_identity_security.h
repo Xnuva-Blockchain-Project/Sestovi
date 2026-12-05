@@ -1,0 +1,98 @@
+#ifndef AURZOLA_CHAIN_IDENTITY_SECURITY_H
+#define AURZOLA_CHAIN_IDENTITY_SECURITY_H
+
+#include <arith_uint256.h>
+#include <chain.h>
+#include <uint256.h>
+
+#include <cstdint>
+#include <string_view>
+
+namespace aurzola::security {
+
+// Local block-template policy, not a new block validity or consensus rule.
+struct ChainIdentityPolicy {
+    int buried_anchor_height;
+    std::string_view genesis_hash;
+    std::string_view block1_hash;
+    std::string_view buried_anchor_hash;
+    std::string_view minimum_chainwork;
+    bool production_block_creation_enabled;
+};
+
+// 2026-12-01 Q07C/Q07D-R2/Q07E-R2: independently maintained legacy Europa
+// (Debian), Frankenstein (VPS1), and Phoenix (T620) agree on these values.
+// Normal synchronized mining is permitted only after the local identity,
+// peer and IBD interlocks pass. Stale-tip recovery is not an override.
+inline constexpr ChainIdentityPolicy MAINNET_CHAIN_IDENTITY_POLICY{
+    /* buried_anchor_height = */ 13000,
+    /* genesis_hash = */ "3371d05fac15f3aa5ceb494538e736ea3b9fcb5c78613ef57c0abe3205ac44a3",
+    /* block1_hash = */ "b4bfd0c47191b145e6a74fedc9398cf3b08102418fc23639cca263bb533104e7",
+    /* buried_anchor_hash = */ "fec01c387598a2323026285963474e4d14e990e3b5a9d4cacae6f93bea847e07",
+    /* minimum_chainwork = */ "000000000000000000000000000000000000000000000000000046e2d6b92b7d",
+    /* production_block_creation_enabled = */ true,
+};
+
+// Caller holds cs_main when inspecting the live block index.
+// The explicit policy parameter permits isolated positive and negative tests.
+inline bool CanCreateProductionBlock(const ChainIdentityPolicy& policy,
+                                     const CBlockIndex* tip, bool initial_download,
+                                     bool has_peer)
+{
+    if (!policy.production_block_creation_enabled || initial_download ||
+        !has_peer || !tip || policy.buried_anchor_height < 1 ||
+        tip->nHeight < policy.buried_anchor_height) return false;
+
+    const auto genesis_hash = uint256::FromHex(policy.genesis_hash);
+    const auto block1_hash = uint256::FromHex(policy.block1_hash);
+    const auto anchor_hash = uint256::FromHex(policy.buried_anchor_hash);
+    const auto work = uint256::FromHex(policy.minimum_chainwork);
+    if (!genesis_hash || !block1_hash || !anchor_hash || !work ||
+        genesis_hash->IsNull() || block1_hash->IsNull() ||
+        anchor_hash->IsNull() || work->IsNull()) return false;
+
+    const auto* genesis = tip->GetAncestor(0);
+    const auto* block1 = tip->GetAncestor(1);
+    const auto* anchor = tip->GetAncestor(policy.buried_anchor_height);
+    return genesis && genesis->phashBlock && genesis->GetBlockHash() == *genesis_hash &&
+           block1 && block1->phashBlock && block1->GetBlockHash() == *block1_hash &&
+           anchor && anchor->phashBlock && anchor->GetBlockHash() == *anchor_hash &&
+           anchor->nChainWork >= UintToArith256(*work) &&
+           tip->nChainWork >= UintToArith256(*work);
+}
+
+// Local, explicitly opted-in recovery for one independently corroborated parent.
+// This never changes IBD state, chain selection, proof of work or block validity.
+struct StaleTipRecoveryPolicy {
+    int height;
+    std::string_view hash;
+    std::string_view chainwork;
+};
+inline constexpr StaleTipRecoveryPolicy MAINNET_STALE_TIP_RECOVERY{
+    14218,
+    "ad8f55f54713dc1540eba5a11fc7bec838550edc94b8ca8ea86be7941340cc45",
+    "00000000000000000000000000000000000000000000000000004726a4d035cc",
+};
+
+// Caller holds cs_main. The temporary recovery exception applies only to mining
+// on this exact fully validated parent, never to a different or unknown tip.
+inline bool CanRecoverStaleTip(const ChainIdentityPolicy& identity,
+                               const StaleTipRecoveryPolicy& recovery,
+                               const CBlockIndex* tip, const CBlockIndex* best_header,
+                               bool loading, bool has_peer, bool opted_in, int64_t now)
+{
+    if (!opted_in || loading || !tip || tip != best_header ||
+        tip->nHeight != recovery.height || !tip->phashBlock ||
+        !tip->IsValid(BLOCK_VALID_SCRIPTS) ||
+        tip->GetBlockTime() > now - 2 * 60 * 60 ||
+        tip->GetBlockTime() < now - 7 * 24 * 60 * 60) return false;
+    const auto hash = uint256::FromHex(recovery.hash);
+    const auto work = uint256::FromHex(recovery.chainwork);
+    return hash && work && !hash->IsNull() && !work->IsNull() &&
+           tip->GetBlockHash() == *hash && tip->nChainWork == UintToArith256(*work) &&
+           CanCreateProductionBlock(identity, tip, /*initial_download=*/false, has_peer);
+}
+
+} // namespace aurzola::security
+
+#endif // AURZOLA_CHAIN_IDENTITY_SECURITY_H

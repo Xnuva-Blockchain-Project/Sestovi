@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=@XNUVA_ID_application_name@
+Comment=Experimental @XNUVA_ID_project_name@ wallet and node
+Exec=@XNUVA_ID_executable_gui@
+Icon=@XNUVA_ID_project_id@
+Terminal=false
+Categories=Finance;Network;
+StartupNotify=true

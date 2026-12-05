@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Aurzola Core
+Comment=Experimental Aurzola wallet and node
+Exec=aurzola-qt
+Icon=aurzola
+Terminal=false
+Categories=Finance;Network;
+StartupNotify=true
