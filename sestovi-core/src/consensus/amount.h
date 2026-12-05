@@ -9,6 +9,7 @@
 
 #include <consensus/amount_arithmetic.h>
 #include <cstdint>
+#include <limits>
 
 /** Signed amount in atomic units (can be negative). */
 using CAmount = xnuva::amount::AtomicAmount;
@@ -25,7 +26,7 @@ static constexpr CAmount COIN = 100000000;
  * critical; in unusual circumstances like a(nother) overflow bug that allowed
  * for the creation of coins out of thin air modification could lead to a fork.
  * */
-static constexpr CAmount MAX_MONEY = 4200000LL * COIN;
+static constexpr CAmount MAX_MONEY = std::numeric_limits<CAmount>::max();
 inline bool MoneyRange(const CAmount& nValue) { return xnuva::amount::InRange(nValue, MAX_MONEY); }
 
 #endif // BITCOIN_CONSENSUS_AMOUNT_H

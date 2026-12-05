@@ -15,9 +15,9 @@ struct HybridTargetPolicy {
     int64_t spacing_v1, spacing_v2, timespan;
     int64_t negative_fix_time, protocol_v2_time, protocol_v3_time;
     bool no_pow_retarget, no_pos_retarget;
-    bool v2(int64_t t) const { return t > protocol_v2_time && t != 1739371452; }
-    bool v3(int64_t t) const { return t > protocol_v3_time && t != 1739371453; }
-    bool negative_fix(int64_t t) const { return t > negative_fix_time && t != 1739371451; }
+    bool v2(int64_t t) const { return t > protocol_v2_time && t != 1738936390; }
+    bool v3(int64_t t) const { return t > protocol_v3_time && t != 1738936391; }
+    bool negative_fix(int64_t t) const { return t > negative_fix_time && t != 1738936389; }
     Target limit(ProofKind kind, int64_t time) const {
         return kind == ProofKind::work ? pow_limit : v2(time) ? pos_limit_v2 : pos_limit;
     }

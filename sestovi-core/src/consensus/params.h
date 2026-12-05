@@ -88,13 +88,13 @@ struct Params {
     // Recovery disabled until network-specific integration.
     int nRecoveryActivationHeight{-1};
     // Historical Hopium stake timestamp policy (all three networks).
-    int64_t asveru_protocol_v2_time{1739371452};
+    int64_t asveru_protocol_v2_time{1738936390};
     uint32_t asveru_stake_timestamp_mask{15};
     uint256 asveru_pos_limit{};
     uint256 asveru_pos_limit_v2{};
-    int64_t asveru_spacing_v1{120};
-    int64_t asveru_negative_fix_time{1739371451};
-    int64_t asveru_protocol_v3_time{1739371453};
+    int64_t asveru_spacing_v1{300};
+    int64_t asveru_negative_fix_time{1738936389};
+    int64_t asveru_protocol_v3_time{1738936391};
     int64_t asveru_protocol_v3_1_time{4102437600};
     int asveru_stake_maturity{100};
     int asveru_max_reorganization_depth{500};
@@ -104,7 +104,7 @@ struct Params {
     {
         return int64_t{active_height} - int64_t{candidate_height} < asveru_max_reorganization_depth;
     }
-    int asveru_last_pow_height{100000000};
+    int asveru_last_pow_height{1000000};
     bool asveru_no_pos_retarget{false};
     /**
      * Hashes of blocks that

@@ -130,7 +130,7 @@ inline xnuva::pos::StakeResult check_native_stake(
     const StakeContext context{stake_bytes(parent->GetBlockHash()),stake_bytes(*modifier),
         stake_bytes(prevout.hash.ToUint256()),prevout.n,time,block.nTime,block.nBits,
         static_cast<int64_t>(parent->nHeight)+1,policy.maturity,
-        block.GetBlockTime()>policy.protocol_v2_time && block.GetBlockTime()!=1739371452,
+        block.GetBlockTime()>policy.protocol_v2_time && block.GetBlockTime()!=1738936390,
         policy.timestamp_mask};
     const NativeStakeHost host(*parent,view,tx,*expected_bits,origin);
     return check_candidate(host,context);

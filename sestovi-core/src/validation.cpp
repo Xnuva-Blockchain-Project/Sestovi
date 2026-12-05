@@ -16,6 +16,7 @@
 #include <checkqueue.h>
 #include <clientversion.h>
 #include <consensus/amount.h>
+#include <consensus/sestovi_historical_rewards.h>
 #include <consensus/asveru_block_signature.h>
 #include <consensus/asveru_hybrid_target.h>
 #include <consensus/asveru_stake_validation.h>
@@ -1851,7 +1852,10 @@ PackageMempoolAcceptResult ProcessNewPackage(Chainstate& active_chainstate, CTxM
 
 CAmount GetBlockSubsidy(int nHeight, const Consensus::Params& consensusParams)
 {
-    return aurzola::monetary::GetBlockSubsidy(nHeight, consensusParams);
+    // The historical work subsidy is constant; its endpoint is contextual.
+    (void)nHeight;
+    (void)consensusParams;
+    return sestovi::monetary::WorkSubsidy();
 }
 
 CoinsViews::CoinsViews(DBParams db_params, CoinsViewOptions options)
@@ -2392,7 +2396,7 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
         return {};
     };
     const bool protocol_v3 = block.GetBlockTime() > hybrid_params.asveru_protocol_v3_time &&
-                             block.GetBlockTime() != 1739371453;
+                             block.GetBlockTime() != 1738936391;
     if (block.IsProofOfStake() && protocol_v3) {
         const auto result = asveru::consensus::check_native_stake(
             block, parent, view, parent->asveru_stake_modifier, expected_bits,
@@ -4005,7 +4009,7 @@ static bool CheckBlockHeader(const CBlockHeader& block, BlockValidationState& st
     // Historical Hopium version gate applies to both proof types.
     if (block.nVersion < 7 &&
         block.GetBlockTime() > consensusParams.asveru_protocol_v2_time &&
-        block.GetBlockTime() != 1739371452)
+        block.GetBlockTime() != 1738936390)
         return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "bad-version");
 
     // The selected PoW algorithm depends on block height and parent
@@ -4132,7 +4136,7 @@ bool CheckBlock(const CBlock& block, BlockValidationState& state, const Consensu
         return false;
     if (block.IsProofOfStake()) {
         const bool v2 = block.GetBlockTime() > consensusParams.asveru_protocol_v2_time &&
-                        block.GetBlockTime() != 1739371452;
+                        block.GetBlockTime() != 1738936390;
         const auto& limit = v2 ? consensusParams.asveru_pos_limit_v2 : consensusParams.asveru_pos_limit;
         if (!DeriveTarget(block.nBits, limit))
             return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-pos-target");
@@ -4172,7 +4176,7 @@ bool CheckBlock(const CBlock& block, BlockValidationState& state, const Consensu
             return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-cb-not-empty");
         const auto time = block.vtx[1]->nTime ? block.vtx[1]->nTime : block.nTime;
         const bool v2 = block.GetBlockTime() > consensusParams.asveru_protocol_v2_time &&
-                        block.GetBlockTime() != 1739371452;
+                        block.GetBlockTime() != 1738936390;
         if (time != block.nTime || (v2 && (time & consensusParams.asveru_stake_timestamp_mask) != 0))
             return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-cs-time");
         for (size_t i = 2; i < block.vtx.size(); ++i) {
@@ -4365,7 +4369,7 @@ static bool ContextualCheckBlockHeader(const CBlockHeader& block, BlockValidatio
 
     // Check timestamp against prev
     const bool parent_v2 = pindexPrev->GetBlockTime() > consensusParams.asveru_protocol_v2_time &&
-                           pindexPrev->GetBlockTime() != 1739371452;
+                           pindexPrev->GetBlockTime() != 1738936390;
     const auto past_limit = parent_v2 ? pindexPrev->GetBlockTime() : pindexPrev->GetMedianTimePast();
     if (block.GetBlockTime() <= past_limit)
         return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "time-too-old", "block's timestamp is too early");
@@ -4406,7 +4410,13 @@ static bool ContextualCheckBlockHeader(const CBlockHeader& block, BlockValidatio
  */
 static bool ContextualCheckBlock(const CBlock& block, BlockValidationState& state, const ChainstateManager& chainman, const CBlockIndex* pindexPrev)
 {
-    const int nHeight = pindexPrev == nullptr ? 0 : pindexPrev->nHeight + 1;
+    if (!pindexPrev) {
+        if (block.GetHash() != chainman.GetConsensus().hashGenesisBlock)
+            return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-genesis-identity");
+        if (!CheckMerkleRoot(block, state)) return false;
+        return CheckWitnessMalleation(block, false, state);
+    }
+    const int nHeight = pindexPrev->nHeight + 1;
 
     // Enforce BIP113 (Median Time Past).
     bool enforce_locktime_median_time_past{false};
