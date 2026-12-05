@@ -39,10 +39,41 @@ jobs:
           expected="$(sed -n 's/^set(XNUVA_POS_REVISION "\([0-9a-f]*\)")$/\1/p' cmake/XnuvaModulePins.cmake)"
           test "${#expected}" -eq 40
           test "$(git -C modules/pos rev-parse HEAD)" = "$expected"
-      - name: Configure legacy native core
+      - name: Verify diagnostic Berkeley DB headers and library
+        run: |
+          # The legacy configure macro prefers BDB 6.2. Bullseye supplies
+          # BDB 5.3; this exception is for synthetic CI fixtures only.
+          # Never open historical or production wallets with this build.
+          probe="$(mktemp -d)"
+          trap 'rm -rf "$probe"' EXIT
+          printf '%s\n' '#include <db_cxx.h>' \
+            'int main() { int major, minor, patch; DbEnv::version(&major, &minor, &patch); return !(major == DB_VERSION_MAJOR && minor == DB_VERSION_MINOR && patch == DB_VERSION_PATCH && major == 5 && minor == 3); }' \
+            > "$probe/bdb.cpp"
+          c++ "$probe/bdb.cpp" -ldb_cxx -o "$probe/bdb"
+          "$probe/bdb"
+      - name: Configure legacy native core (wallet and mining retained)
         run: |
           ./autogen.sh
-          ./configure --without-gui --disable-wallet --without-miniupnpc --disable-zmq --enable-tests --disable-bench --disable-man --disable-ccache
+          ./configure --without-gui --enable-wallet --with-incompatible-bdb --without-miniupnpc --disable-zmq --enable-tests --disable-bench --disable-man --disable-ccache
+      - name: Fail-fast native diagnostic configuration preflight
+        run: |
+          grep -Eq '^#define ENABLE_WALLET 1      - name: Compile native test binary
+        run: make -C src -j2 test/test_zeus
+      - name: Execute native coinstake signatures and historical compatibility checks
+        run: |
+          src/test/test_zeus --run_test=pos_native_tests --log_level=test_suite
+          src/test/test_zeus --run_test=CheckBlock_tests/sestovi_legacy_wire_contract,pow_tests/sestovi_genesis_target_no_parent --log_level=test_suite
+ src/config/bitcoin-config.h
+          grep -Eq '^#define USE_BDB 1      - name: Compile native test binary
+        run: make -C src -j2 test/test_zeus
+      - name: Execute native coinstake signatures and historical compatibility checks
+        run: |
+          src/test/test_zeus --run_test=pos_native_tests --log_level=test_suite
+          src/test/test_zeus --run_test=CheckBlock_tests/sestovi_legacy_wire_contract,pow_tests/sestovi_genesis_target_no_parent --log_level=test_suite
+ src/config/bitcoin-config.h
+          grep -Eq '^[[:space:]]*rpc/mining\.cpp([[:space:]]|$)' src/Makefile.am
+          grep -Eq '^BDB_LIBS[[:space:]]*=[[:space:]]*-l' src/Makefile
+          echo 'Legacy diagnostic only: wallet and BDB enabled; native mining RPC retained.'
       - name: Compile native test binary
         run: make -C src -j2 test/test_zeus
       - name: Execute native coinstake signatures and historical compatibility checks
