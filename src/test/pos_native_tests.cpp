@@ -381,7 +381,59 @@ BOOST_FIXTURE_TEST_CASE(connected_stake_acceptance_and_undo, ConnectedStakeSetup
     AcceptTip(alternative);
     BOOST_CHECK(!Available(source));
     BOOST_CHECK(!Available(credited));
-    BOOST_CHECK(Available(COutPoint(alternative.vtx[1].GetHash(), 1)));
+    const COutPoint alternativeCredit(alternative.vtx[1].GetHash(), 1);
+    BOOST_REQUIRE(Available(alternativeCredit));
+    CBlockIndex* alternativeIndex = chainActive.Tip();
+
+    // Submit a competing PoS block at the same height and from the same
+    // mature common-ancestor output. Do not invalidate the active branch.
+    const CBlock competing = StakeBlock(parent, funding, reward, alternative.nTime);
+    BOOST_REQUIRE(competing.GetHash() != alternative.GetHash());
+    const COutPoint competingCredit(competing.vtx[1].GetHash(), 1);
+    BOOST_REQUIRE(competingCredit.hash != alternativeCredit.hash);
+    CValidationState side;
+    BOOST_REQUIRE_MESSAGE(ProcessNewBlock(side, Params(), nullptr, &competing, true, nullptr, false),
+                          side.GetRejectReason());
+    const auto found = mapBlockIndex.find(competing.GetHash());
+    BOOST_REQUIRE(found != mapBlockIndex.end());
+    CBlockIndex* competingIndex = found->second;
+    BOOST_REQUIRE(competingIndex->pprev == parent);
+    BOOST_REQUIRE(competingIndex->IsProofOfStake());
+    BOOST_REQUIRE(competingIndex->nStatus & BLOCK_HAVE_DATA);
+    BOOST_REQUIRE(competingIndex->nChainWork == alternativeIndex->nChainWork);
+    BOOST_REQUIRE(chainActive.Tip() == alternativeIndex);
+    BOOST_CHECK(Available(alternativeCredit));
+    BOOST_CHECK(!Available(competingCredit));
+
+    // A real Scrypt extension gives the competing branch strictly greater
+    // chainwork. Native best-chain selection must disconnect the old stake
+    // and connect the competing stake and work block without manual invalidation.
+    const CBlock extension = WorkBlock(competingIndex);
+    AcceptTip(extension);
+    BOOST_REQUIRE(chainActive.Tip()->nChainWork > alternativeIndex->nChainWork);
+    BOOST_REQUIRE(chainActive.Tip()->pprev == competingIndex);
+    BOOST_CHECK(chainActive.Contains(competingIndex));
+    BOOST_CHECK(!chainActive.Contains(alternativeIndex));
+    BOOST_CHECK(!(alternativeIndex->nStatus & BLOCK_FAILED_MASK));
+    BOOST_CHECK(!Available(source));
+    BOOST_CHECK(!Available(alternativeCredit));
+    BOOST_REQUIRE(Available(competingCredit));
+    BOOST_CHECK_EQUAL(pcoinsTip->AccessCoins(competingCredit.hash)->vout[1].nValue,
+                      funding.vout[0].nValue + reward);
+    BOOST_CHECK_EQUAL(pcoinsTip->AccessCoins(competingCredit.hash)->nHeight,
+                      competingIndex->nHeight);
+    BOOST_REQUIRE(Available(COutPoint(extension.vtx[0].GetHash(), 0)));
+
+    // The original stake cache entry still exists, but even a valid kernel
+    // must not allow a spent common-ancestor output to be connected again.
+    BOOST_REQUIRE_EQUAL(cache.count(source), 1U);
+    const CBlock replay = StakeBlock(chainActive.Tip(), funding, 0);
+    CValidationState replayState;
+    BOOST_CHECK(!TestBlockValidity(replayState, Params(), replay, chainActive.Tip(),
+                                   false, true, true));
+    BOOST_CHECK_EQUAL(replayState.GetRejectReason(), "bad-txns-inputs-missingorspent");
+    BOOST_CHECK(!Available(source));
+    BOOST_CHECK(Available(competingCredit));
 }
 
 BOOST_AUTO_TEST_SUITE_END()
