@@ -6,6 +6,8 @@ on:
     # Workflow-only changes can be tested with workflow_dispatch.
     paths:
       - 'src/**'
+      # Native core fixtures are not inputs to the standalone arithmetic adapter.
+      - '!src/test/pos_native_tests.cpp'
       - 'modules/pos'
       - '.gitmodules'
       - 'cmake/XnuvaModulePins.cmake'
