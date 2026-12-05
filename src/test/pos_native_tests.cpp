@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "test/test_bitcoin.h"
 #include "pos.h"
+#include "pow.h"
+#include <algorithm>
 #include "key.h"
 #include "script/interpreter.h"
 #include "script/standard.h"
@@ -207,6 +209,179 @@ BOOST_AUTO_TEST_CASE(candidate_ancestry_and_stake_utxo_primitives)
     CValidationState duplicate;
     BOOST_CHECK(!CheckTransaction(CTransaction(stake), duplicate));
     BOOST_CHECK_EQUAL(duplicate.GetRejectReason(), "bad-txns-inputs-duplicate");
+}
+
+
+namespace {
+struct ConnectedStakeSetup : public TestingSetup {
+    const bool oldTxIndex;
+    CKey key;
+    CScript pay;
+
+    ConnectedStakeSetup() : TestingSetup(CBaseChainParams::REGTEST), oldTxIndex(fTxIndex)
+    {
+        // Use the native transaction index even after a funding output is spent.
+        fTxIndex = true;
+        key.MakeNewKey(true);
+        const CPubKey pub = key.GetPubKey();
+        pay = CScript() << std::vector<unsigned char>(pub.begin(), pub.end()) << OP_CHECKSIG;
+    }
+    ~ConnectedStakeSetup() { fTxIndex = oldTxIndex; }
+
+    CMutableTransaction Coinbase(CBlockIndex* parent, uint32_t time, bool stake)
+    {
+        CMutableTransaction tx;
+        tx.nVersion = 1;
+        tx.nTime = time;
+        tx.vin.push_back(CTxIn(COutPoint(), CScript() << (parent->nHeight + 1) << OP_0));
+        tx.vout.push_back(stake ? CTxOut(0, CScript()) : CTxOut(GetProofOfWorkSubsidy(), pay));
+        return tx;
+    }
+
+    CBlock WorkBlock(CBlockIndex* parent)
+    {
+        CBlock block;
+        block.nVersion = 7;
+        block.hashPrevBlock = parent->GetBlockHash();
+        block.nTime = parent->nTime + 16;
+        block.nBits = GetNextTargetRequired(parent, &block, Params().GetConsensus(), false);
+        block.vtx.push_back(CTransaction(Coinbase(parent, block.nTime, false)));
+        block.hashMerkleRoot = BlockMerkleRoot(block);
+        // Historical Scrypt PoW is distinct from the v7 block identifier.
+        const uint32_t maxNonce = 1U << 22;
+        while (block.nNonce < maxNonce &&
+               !CheckProofOfWork(block.GetPoWHash(), block.nBits, Params().GetConsensus()))
+            ++block.nNonce;
+        BOOST_REQUIRE(block.nNonce < maxNonce);
+        return block;
+    }
+
+    CBlock StakeBlock(CBlockIndex* parent, const CTransaction& funding,
+                      CAmount reward, uint32_t after = 0)
+    {
+        CBlock block;
+        block.nVersion = 7;
+        block.hashPrevBlock = parent->GetBlockHash();
+        block.nTime = (std::max(parent->nTime, after) & ~uint32_t(15)) + 16;
+        block.nBits = GetNextTargetRequired(parent, &block, Params().GetConsensus(), true);
+        const COutPoint out(funding.GetHash(), 0);
+        // Bounded kernel search; no modification of regtest target or maturity.
+        unsigned int attempts = 0;
+        while (attempts < 4096 &&
+               !CheckStakeKernelHash(parent, block.nBits, funding.nTime,
+                                     funding.vout[0].nValue, out, block.nTime)) {
+            ++attempts;
+            block.nTime += 16;
+        }
+        BOOST_REQUIRE(attempts < 4096);
+        CMutableTransaction tx;
+        tx.nVersion = 1;
+        tx.nTime = block.nTime;
+        tx.vin.push_back(CTxIn(out));
+        tx.vout.push_back(CTxOut(0, CScript()));
+        tx.vout.push_back(CTxOut(funding.vout[0].nValue + reward, pay));
+        std::vector<unsigned char> sig;
+        BOOST_REQUIRE(key.Sign(SignatureHash(pay, CTransaction(tx), 0, SIGHASH_ALL, 0), sig));
+        sig.push_back(SIGHASH_ALL);
+        tx.vin[0].scriptSig = CScript() << sig;
+        block.vtx.push_back(CTransaction(Coinbase(parent, block.nTime, true)));
+        block.vtx.push_back(CTransaction(tx));
+        block.hashMerkleRoot = BlockMerkleRoot(block);
+        BOOST_REQUIRE(key.Sign(block.GetHash(), block.vchBlockSig));
+        return block;
+    }
+
+    void AcceptTip(const CBlock& block)
+    {
+        CValidationState state;
+        BOOST_REQUIRE_MESSAGE(ProcessNewBlock(state, Params(), nullptr, &block, true, nullptr, false),
+                              state.GetRejectReason());
+        // ProcessNewBlock success alone does not prove active-chain acceptance.
+        BOOST_REQUIRE(chainActive.Tip());
+        BOOST_REQUIRE(chainActive.Tip()->GetBlockHash() == block.GetHash());
+        BOOST_CHECK(pcoinsTip->GetBestBlock() == block.GetHash());
+    }
+
+    bool Available(const COutPoint& out)
+    {
+        const CCoins* coins = pcoinsTip->AccessCoins(out.hash);
+        return coins && coins->IsAvailable(out.n);
+    }
+};
+} // namespace
+
+BOOST_FIXTURE_TEST_CASE(connected_stake_acceptance_and_undo, ConnectedStakeSetup)
+{
+    LOCK(cs_main);
+    BOOST_REQUIRE_EQUAL(chainActive.Height(), 0);
+    const CBlock first = WorkBlock(chainActive.Tip());
+    AcceptTip(first);
+    const CTransaction funding = first.vtx[0];
+    const COutPoint source(funding.GetHash(), 0);
+    BOOST_REQUIRE(Available(source));
+
+    const CBlock immature = StakeBlock(chainActive.Tip(), funding, 0);
+    BOOST_REQUIRE(VerifySignature(funding, immature.vtx[1], 0, SCRIPT_VERIFY_NONE, 0));
+    CValidationState early;
+    BOOST_CHECK(!CheckProofOfStake(chainActive.Tip(), immature.vtx[1],
+                                  immature.nBits, early, immature.nTime));
+    BOOST_CHECK(early.IsInvalid());
+
+    // Mine exactly enough real Scrypt blocks to reach the historical regtest
+    // maturity boundary; never insert fabricated UTXOs or fake chain indexes.
+    const int maturity = Params().GetConsensus().nCoinbaseMaturity;
+    BOOST_REQUIRE(maturity > 1);
+    while (chainActive.Height() < maturity) {
+        const CBlock block = WorkBlock(chainActive.Tip());
+        AcceptTip(block);
+    }
+    CBlockIndex* parent = chainActive.Tip();
+    const CAmount reward = GetProofOfStakeSubsidy(parent->nHeight + 1);
+    const CBlock valid = StakeBlock(parent, funding, reward);
+    CValidationState proof;
+    BOOST_REQUIRE(CheckProofOfStake(parent, valid.vtx[1], valid.nBits, proof, valid.nTime));
+
+    const CBlock excess = StakeBlock(parent, funding, reward + 1);
+    CValidationState excessive;
+    BOOST_CHECK(!TestBlockValidity(excessive, Params(), excess, parent, false, true, true));
+    BOOST_CHECK_EQUAL(excessive.GetRejectReason(), "bad-cs-amount");
+    BOOST_REQUIRE(Available(source));
+
+    std::map<COutPoint, CStakeCache> cache;
+    CacheKernel(cache, source, parent);
+    BOOST_REQUIRE_EQUAL(cache.count(source), 1U);
+    BOOST_CHECK(CheckKernel(parent, valid.nBits, valid.nTime, source, cache));
+
+    AcceptTip(valid);
+    const COutPoint credited(valid.vtx[1].GetHash(), 1);
+    BOOST_CHECK(!Available(source));
+    BOOST_REQUIRE(Available(credited));
+    BOOST_CHECK_EQUAL(pcoinsTip->AccessCoins(credited.hash)->vout[1].nValue,
+                      funding.vout[0].nValue + reward);
+    BOOST_CHECK_EQUAL(pcoinsTip->AccessCoins(credited.hash)->nHeight, parent->nHeight + 1);
+
+    const CBlock repeated = StakeBlock(chainActive.Tip(), funding, 0);
+    CValidationState spent;
+    BOOST_CHECK(!TestBlockValidity(spent, Params(), repeated, chainActive.Tip(), false, true, true));
+    BOOST_CHECK_EQUAL(spent.GetRejectReason(), "bad-txns-inputs-missingorspent");
+
+    // Use the actual chain invalidation path, which calls DisconnectTip and
+    // DisconnectBlock and restores the disk-backed undo data.
+    CValidationState undo;
+    BOOST_REQUIRE(InvalidateBlock(undo, Params(), chainActive.Tip()));
+    BOOST_REQUIRE(chainActive.Tip() == parent);
+    BOOST_CHECK(pcoinsTip->GetBestBlock() == parent->GetBlockHash());
+    BOOST_REQUIRE(Available(source));
+    BOOST_CHECK(!Available(credited));
+    BOOST_CHECK(CheckKernel(parent, valid.nBits, valid.nTime, source, cache));
+
+    // A different signed stake on the restored parent must connect normally.
+    const CBlock alternative = StakeBlock(parent, funding, reward, valid.nTime);
+    BOOST_REQUIRE(alternative.GetHash() != valid.GetHash());
+    AcceptTip(alternative);
+    BOOST_CHECK(!Available(source));
+    BOOST_CHECK(!Available(credited));
+    BOOST_CHECK(Available(COutPoint(alternative.vtx[1].GetHash(), 1)));
 }
 
 BOOST_AUTO_TEST_SUITE_END()
