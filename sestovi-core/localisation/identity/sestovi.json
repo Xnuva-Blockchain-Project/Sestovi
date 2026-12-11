@@ -1,0 +1,21 @@
+{
+    "schema_version": 1,
+    "project_id": "sestovi",
+    "project_name": "Sestovi",
+    "application_name": "Sestovi Core",
+    "organisation": "XNUVA Blockchain Project",
+    "ticker": "SEZQ",
+    "base_unit_singular": "Princeps",
+    "base_unit_plural": "Principes",
+    "executables": {
+        "launcher": "sestovi",
+        "daemon": "sestovid",
+        "cli": "sestovi-cli",
+        "gui": "sestovi-qt",
+        "wallet": "sestovi-wallet",
+        "transaction": "sestovi-tx",
+        "utility": "sestovi-util"
+    },
+    "payment_uri_label": "sestovi:",
+    "fallback_language": "en"
+}
