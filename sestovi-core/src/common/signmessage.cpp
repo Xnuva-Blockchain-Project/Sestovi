@@ -21,9 +21,9 @@
  * Text used to signify that a signed message follows and to prevent
  * inadvertently signing a transaction.
  */
-// Preserve the historical TaoCoin cryptographic domain.
+// Preserve the historical Zeus cryptographic domain.
 // Presentation rebranding must not invalidate historical signatures.
-const std::string MESSAGE_MAGIC = "Europa Signed Message:\n";
+const std::string MESSAGE_MAGIC = "Zeus Signed Message:\n";
 
 MessageVerificationResult MessageVerify(
     const std::string& address,
