@@ -27,7 +27,7 @@ get_directory_property(precious_variables CACHE_VARIABLES)
 #=============================
 # Project / Package metadata
 #=============================
-set(XNUVA_IDENTITY_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/localisation/identity/aurzola.json")
+set(XNUVA_IDENTITY_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/localisation/identity/sestovi.json")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${XNUVA_IDENTITY_MANIFEST}")
 include(cmake/XnuvaIdentity.cmake)
 xnuva_read_identity("${XNUVA_IDENTITY_MANIFEST}")
@@ -38,7 +38,7 @@ set(CLIENT_VERSION_BUILD 0)
 set(CLIENT_VERSION_RC 0)
 set(CLIENT_VERSION_IS_RELEASE "false")
 
-# Independent Aurzola public release identity.
+# Independent Sestovi public release identity.
 # CLIENT_VERSION_* retains the inherited compatibility
 # numbering until a separately qualified migration.
 set(AURZOLA_RELEASE_VERSION "1.0.0-transition3-dev")
@@ -62,8 +62,8 @@ set(CMAKE_TRY_COMPILE_PLATFORM_VARIABLES
 
 project(BitcoinCore
   VERSION ${CLIENT_VERSION_MAJOR}.${CLIENT_VERSION_MINOR}.${CLIENT_VERSION_BUILD}
-  DESCRIPTION "Aurzola cryptocurrency client software"
-  HOMEPAGE_URL "https://github.com/Xnuva-Blockchain-Project/Aurzola"
+  DESCRIPTION "Sestovi cryptocurrency client software"
+  HOMEPAGE_URL "https://github.com/Xnuva-Blockchain-Project/Sestovi"
   LANGUAGES NONE
 )
 
@@ -74,7 +74,7 @@ endif()
 
 set(COPYRIGHT_HOLDERS "The %s developers")
 set(COPYRIGHT_HOLDERS_FINAL "The Bitcoin Core developers")
-set(CLIENT_BUGREPORT "https://github.com/Xnuva-Blockchain-Project/Aurzola/issues")
+set(CLIENT_BUGREPORT "https://github.com/Xnuva-Blockchain-Project/Sestovi/issues")
 
 #=============================
 # Language setup
@@ -109,17 +109,17 @@ endif()
 #=============================
 include(CMakeDependentOption)
 # When adding a new option, end the <help_text> with a full stop for consistency.
-option(BUILD_BITCOIN_BIN "Build aurzola executable." ON)
-option(BUILD_DAEMON "Build aurzolad executable." ON)
+option(BUILD_BITCOIN_BIN "Build sestovi executable." ON)
+option(BUILD_DAEMON "Build sestovid executable." ON)
 option(BUILD_GUI "Build graphical wallet executable." ON)
-option(BUILD_CLI "Build aurzola-cli executable." ON)
+option(BUILD_CLI "Build sestovi-cli executable." ON)
 
 option(XNUVA_LEGACY_ARCHIVE_NAMES "Use historical private static library filenames for external tooling." OFF)
 option(BUILD_TESTS "Build test_bitcoin and other unit test executables." ON)
-option(BUILD_TX "Build aurzola-tx executable." ${BUILD_TESTS})
-option(BUILD_UTIL "Build aurzola-util executable." ${BUILD_TESTS})
+option(BUILD_TX "Build sestovi-tx executable." ${BUILD_TESTS})
+option(BUILD_UTIL "Build sestovi-util executable." ${BUILD_TESTS})
 
-option(BUILD_UTIL_CHAINSTATE "Build experimental aurzola-chainstate executable." OFF)
+option(BUILD_UTIL_CHAINSTATE "Build experimental sestovi-chainstate executable." OFF)
 option(BUILD_KERNEL_LIB "Build experimental bitcoinkernel library." ${BUILD_UTIL_CHAINSTATE})
 cmake_dependent_option(BUILD_KERNEL_TEST "Build tests for the experimental bitcoinkernel library." ON "BUILD_KERNEL_LIB" OFF)
 
@@ -140,7 +140,7 @@ if(ENABLE_WALLET)
     endif()
   endif()
 endif()
-cmake_dependent_option(BUILD_WALLET_TOOL "Build aurzola-wallet tool." ${BUILD_TESTS} "ENABLE_WALLET" OFF)
+cmake_dependent_option(BUILD_WALLET_TOOL "Build sestovi-wallet tool." ${BUILD_TESTS} "ENABLE_WALLET" OFF)
 
 option(REDUCE_EXPORTS "Attempt to reduce exported symbols in the resulting executables." OFF)
 option(CMAKE_COMPILE_WARNING_AS_ERROR "Treat compiler warnings as errors." OFF)
@@ -168,7 +168,7 @@ endif()
 
 cmake_dependent_option(WITH_DBUS "Enable DBus support." ON "NOT CMAKE_SYSTEM_NAME MATCHES \"(Windows|Darwin)\" AND BUILD_GUI" OFF)
 
-cmake_dependent_option(ENABLE_IPC "Build multiprocess aurzola-node and aurzola-gui executables in addition to monolithic aurzolad and aurzola-qt executables." ON "NOT WIN32" OFF)
+cmake_dependent_option(ENABLE_IPC "Build multiprocess sestovi-node and sestovi-gui executables in addition to monolithic sestovid and sestovi-qt executables." ON "NOT WIN32" OFF)
 cmake_dependent_option(WITH_EXTERNAL_LIBMULTIPROCESS "Build with external libmultiprocess library instead of with local git subtree when ENABLE_IPC is enabled. This is not normally recommended, but can be useful for developing libmultiprocess itself." OFF "ENABLE_IPC" OFF)
 if(ENABLE_IPC AND WITH_EXTERNAL_LIBMULTIPROCESS)
   find_package(Libmultiprocess REQUIRED COMPONENTS Lib)
@@ -204,15 +204,15 @@ option(BUILD_FOR_FUZZING "Build for fuzzing. Enabling this will disable all othe
 # This checks build scope, not mainnet activation or native PoS completeness.
 if(ASVERU_PRODUCTION_QUALIFICATION)
   if(BUILD_FOR_FUZZING)
-    message(FATAL_ERROR "Fuzz-only configuration is not an Asveru production qualification build")
+    message(FATAL_ERROR "Fuzz-only configuration is not an Sestovi production qualification build")
   endif()
   foreach(feature BUILD_DAEMON BUILD_CLI BUILD_GUI ENABLE_WALLET BUILD_TESTS AURZOLA_NATIVE_CPU_MINING XNUVA_ENABLE_RANDOMX AURZOLA_ENABLE_QUANTUMSHIELD)
     if(NOT ${feature})
-      message(FATAL_ERROR "Asveru production preflight: ${feature} must be ON")
+      message(FATAL_ERROR "Sestovi production preflight: ${feature} must be ON")
     endif()
   endforeach()
   if(DEFINED TAO_ENABLE_RANDOMX AND NOT TAO_ENABLE_RANDOMX)
-    message(FATAL_ERROR "Asveru production preflight: conflicting disabled legacy RandomX option")
+    message(FATAL_ERROR "Sestovi production preflight: conflicting disabled legacy RandomX option")
   endif()
 endif()
 
@@ -662,42 +662,42 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND BUILD_GUI)
     DESTINATION ${CMAKE_INSTALL_DATADIR}/applications COMPONENT bitcoin-qt)
   # Size-independent freedesktop fallback; verify icon display during packaging tests.
   install(FILES src/qt/res/icons/aurzola-app.png
-    DESTINATION ${CMAKE_INSTALL_DATADIR}/pixmaps RENAME aurzola.png COMPONENT bitcoin-qt)
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/pixmaps RENAME sestovi.png COMPONENT bitcoin-qt)
 endif()
 
 include(Maintenance)
 setup_split_debug_script()
-# Aurzola platform packaging qualification gate.
+# Sestovi platform packaging qualification gate.
 # Do not enable installers or application bundles until
 # installation, coexistence and removal have been qualified.
 if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-  message(STATUS "Aurzola platform packaging disabled pending qualification.")
+  message(STATUS "Sestovi platform packaging disabled pending qualification.")
 endif()
 
 message("\n")
 message("Configure summary")
 message("=================")
 message("Executables:")
-message("  aurzola ............................. ${BUILD_BITCOIN_BIN}")
-message("  aurzolad ............................ ${BUILD_DAEMON}")
+message("  sestovi ............................. ${BUILD_BITCOIN_BIN}")
+message("  sestovid ............................ ${BUILD_DAEMON}")
 if(BUILD_DAEMON AND ENABLE_IPC)
   set(bitcoin_daemon_status ON)
 else()
   set(bitcoin_daemon_status OFF)
 endif()
-message("  aurzola-node (multiprocess) ......... ${bitcoin_daemon_status}")
-message("  aurzola-qt (GUI) .................... ${BUILD_GUI}")
+message("  sestovi-node (multiprocess) ......... ${bitcoin_daemon_status}")
+message("  sestovi-qt (GUI) .................... ${BUILD_GUI}")
 if(BUILD_GUI AND ENABLE_IPC)
   set(bitcoin_gui_status ON)
 else()
   set(bitcoin_gui_status OFF)
 endif()
-message("  aurzola-gui (GUI, multiprocess) ..... ${bitcoin_gui_status}")
-message("  aurzola-cli ......................... ${BUILD_CLI}")
-message("  aurzola-tx .......................... ${BUILD_TX}")
-message("  aurzola-util ........................ ${BUILD_UTIL}")
-message("  aurzola-wallet ...................... ${BUILD_WALLET_TOOL}")
-message("  aurzola-chainstate (experimental) ... ${BUILD_UTIL_CHAINSTATE}")
+message("  sestovi-gui (GUI, multiprocess) ..... ${bitcoin_gui_status}")
+message("  sestovi-cli ......................... ${BUILD_CLI}")
+message("  sestovi-tx .......................... ${BUILD_TX}")
+message("  sestovi-util ........................ ${BUILD_UTIL}")
+message("  sestovi-wallet ...................... ${BUILD_WALLET_TOOL}")
+message("  sestovi-chainstate (experimental) ... ${BUILD_UTIL_CHAINSTATE}")
 message("  libbitcoinkernel (experimental) ..... ${BUILD_KERNEL_LIB}")
 message("  kernel-test (experimental) .......... ${BUILD_KERNEL_TEST}")
 message("Optional features:")
