@@ -33,7 +33,7 @@ const std::string UA_NAME(XNUVA_CURRENCY_NAME);
 // git will expand the next line to "#define GIT_COMMIT_ID ..." inside archives:
 //$Format:%n#define GIT_COMMIT_ID "%H"$
 
-// The public Aurzola version is independent of the
+// The public Sestovi version is independent of the
 // inherited compatibility version and historical tags.
 #define BUILD_DESC "v" AURZOLA_RELEASE_VERSION
 
@@ -80,7 +80,7 @@ std::string CopyrightHolders(const std::string& strPrefix)
 
 std::string LicenseInfo()
 {
-    const std::string URL_SOURCE_CODE = "<https://github.com/Xnuva-Blockchain-Project/Aurzola>";
+    const std::string URL_SOURCE_CODE = "<https://github.com/Xnuva-Blockchain-Project/Sestovi>";
 
     return CopyrightHolders(strprintf(_("Copyright (C) %i-%i"), 2009, COPYRIGHT_YEAR).translated + " ") + "\n" +
            "\n" +
