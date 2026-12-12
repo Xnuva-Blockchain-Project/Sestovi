@@ -6,6 +6,8 @@
 #include <clientversion.h>
 #include <coins.h>
 #include <consensus/sestovi_historical_rewards.h>
+#include <consensus/sestovi_stake_producer.h>
+#include <key.h>
 #include <limits>
 #include <streams.h>
 #include <test/util/common.h>
@@ -618,6 +620,29 @@ BOOST_AUTO_TEST_CASE(sestovi_historical_reward_boundary)
     BOOST_CHECK_EQUAL(HistoricalMinimumFee(999), 100000);
     BOOST_CHECK_EQUAL(HistoricalMinimumFee(1000), 200000);
     BOOST_CHECK_EQUAL(HistoricalMinimumFee(2000), 300000);
+}
+
+BOOST_AUTO_TEST_CASE(sestovi_stake_producer_reward_shape)
+{
+    CKey key;
+    key.MakeNewKey(true);
+    const CPubKey pubkey = key.GetPubKey();
+    const COutPoint kernel{Txid::FromUint256(uint256{"0000000000000000000000000000000000000000000000000000000000000001"}), 0};
+    Coin principal{CTxOut{100 * COIN, GetScriptForRawPubKey(pubkey)}, 100, false};
+    const auto pre = sestovi::producer::BuildUnsignedStakeReward(
+        1000000, 1000000, 100, 1738936400, kernel, principal, pubkey, 5);
+    BOOST_REQUIRE(pre);
+    BOOST_CHECK(CTransaction{*pre}.IsCoinStake());
+    BOOST_CHECK_EQUAL(pre->vout[1].nValue, 114 * COIN + 5);
+    BOOST_CHECK_EQUAL(pre->nTime, 1738936400U);
+    const auto post = sestovi::producer::BuildUnsignedStakeReward(
+        1000001, 1000000, 100, 1738936400, kernel, principal, pubkey, 5);
+    BOOST_REQUIRE(post);
+    BOOST_CHECK_EQUAL(post->vout[1].nValue, 100 * COIN + 5);
+    BOOST_CHECK(!sestovi::producer::BuildUnsignedStakeReward(
+        199, 1000000, 100, 1738936400, kernel, principal, pubkey, 0));
+    BOOST_CHECK(!sestovi::producer::BuildUnsignedStakeReward(
+        1000001, 1000000, 100, 1738936400, kernel, principal, pubkey, MAX_MONEY));
 }
 
 const static COutPoint OUTPOINT;

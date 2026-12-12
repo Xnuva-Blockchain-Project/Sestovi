@@ -88,7 +88,8 @@ std::optional<Coin> CCoinsViewCache::GetCoin(const COutPoint& outpoint) const
 
 void CCoinsViewCache::AddCoin(const COutPoint &outpoint, Coin&& coin, bool possible_overwrite) {
     assert(!coin.IsSpent());
-    if (coin.out.scriptPubKey.IsUnspendable()) return;
+    // Legacy Zeus treats empty coinbase/coinstake markers as unspendable.
+    if (coin.out.IsEmpty() || coin.out.scriptPubKey.IsUnspendable()) return;
     CCoinsMap::iterator it;
     bool inserted;
     std::tie(it, inserted) = cacheCoins.emplace(std::piecewise_construct, std::forward_as_tuple(outpoint), std::tuple<>());
