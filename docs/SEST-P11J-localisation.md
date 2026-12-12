@@ -1,0 +1,3 @@
+# SEST-P11J — localisation build correction
+
+Run 48908001511 Ubuntu passed CMake configuration and reached shared Qt resource generation, where inherited Aurzola source strings failed Sestovi's identity mapping. Reconcile the relevant GUI source strings and translation inventory, including the wallet dump diagnostic and payment handler's historical Zeus URI, without changing the shared localisation engine. Static inventory check: all 25 mappings at localisation revision e78d15a0db30585363ff8e4363e07c20d72c1c45 match the Sestovi manifest and no obsolete mapping keys remain. Build and visual verification are pending. Internal resource aliases and historical wallet formats remain unchanged. No live deployment or release.

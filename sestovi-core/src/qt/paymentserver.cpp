@@ -35,7 +35,7 @@
 
 const int BITCOIN_IPC_CONNECT_TIMEOUT = 1000; // milliseconds
 const QString BITCOIN_IPC_PREFIX(QString::fromUtf8(XNUVA_CURRENCY_URI_PREFIX));
-const QString LEGACY_EUROPA_IPC_PREFIX("europa:");
+const QString LEGACY_ZEUS_IPC_PREFIX("zeus:");
 
 //
 // Create a name that is unique for:
@@ -44,7 +44,7 @@ const QString LEGACY_EUROPA_IPC_PREFIX("europa:");
 //
 static QString ipcServerName()
 {
-    QString name("AurzolaQt");
+    QString name("SestoviQt");
 
     // Append a simple hash of the datadir
     // Note that gArgs.GetDataDirNet() returns a different path
@@ -79,7 +79,7 @@ void PaymentServer::ipcParseCommandLine(int argc, char* argv[])
         if (arg.startsWith("-")) continue;
 
         if ((arg.startsWith(BITCOIN_IPC_PREFIX, Qt::CaseInsensitive) ||
-        arg.startsWith(LEGACY_EUROPA_IPC_PREFIX, Qt::CaseInsensitive))) // aurzola: URI
+        arg.startsWith(LEGACY_ZEUS_IPC_PREFIX, Qt::CaseInsensitive))) // sestovi: URI
         {
             savedPaymentRequests.insert(arg);
         }
@@ -129,7 +129,7 @@ PaymentServer::PaymentServer(QObject* parent, bool startLocalServer)
     : QObject(parent)
 {
     // Install global event filter to catch QFileOpenEvents
-    // on Mac: sent when you click aurzola: links
+    // on Mac: sent when you click sestovi: links
     // other OSes: helpful when dealing with payment request files
     if (parent)
         parent->installEventFilter(this);
@@ -146,7 +146,7 @@ PaymentServer::PaymentServer(QObject* parent, bool startLocalServer)
         if (!uriServer->listen(name)) {
             // constructor is called early in init, so don't use "Q_EMIT message()" here
             QMessageBox::critical(nullptr, tr("Payment request error"),
-                tr("Cannot start aurzola: click-to-pay handler"));
+                tr("Cannot start sestovi: click-to-pay handler"));
         }
         else {
             connect(uriServer, &QLocalServer::newConnection, this, &PaymentServer::handleURIConnection);
@@ -157,7 +157,7 @@ PaymentServer::PaymentServer(QObject* parent, bool startLocalServer)
 PaymentServer::~PaymentServer() = default;
 
 //
-// OSX-specific way of handling aurzola: URIs
+// OSX-specific way of handling sestovi: URIs
 //
 bool PaymentServer::eventFilter(QObject *object, QEvent *event)
 {
@@ -193,13 +193,13 @@ void PaymentServer::handleURIOrFile(const QString& s)
     }
 
     if (s.startsWith(QString::fromUtf8(XNUVA_CURRENCY_URI_PREFIX "//"), Qt::CaseInsensitive)
-        || s.startsWith("europa://", Qt::CaseInsensitive))
+        || s.startsWith("zeus://", Qt::CaseInsensitive))
     {
-        Q_EMIT message(tr("URI handling"), tr("Payment URIs must not contain '//'. Use 'aurzola:' or the legacy 'europa:' scheme instead."),
+        Q_EMIT message(tr("URI handling"), tr("Payment URIs must not contain '//'. Use 'sestovi:' or the legacy 'zeus:' scheme instead."),
             CClientUIInterface::MSG_ERROR);
     }
     else if ((s.startsWith(BITCOIN_IPC_PREFIX, Qt::CaseInsensitive) ||
-        s.startsWith(LEGACY_EUROPA_IPC_PREFIX, Qt::CaseInsensitive))) // aurzola: URI
+        s.startsWith(LEGACY_ZEUS_IPC_PREFIX, Qt::CaseInsensitive))) // sestovi: URI
     {
         QUrlQuery uri((QUrl(s)));
         // normal URI
@@ -226,7 +226,7 @@ void PaymentServer::handleURIOrFile(const QString& s)
             }
             else
                 Q_EMIT message(tr("URI handling"),
-                    tr("URI cannot be parsed! This can be caused by an invalid Aurzola address or malformed URI parameters."),
+                    tr("URI cannot be parsed! This can be caused by an invalid Sestovi address or malformed URI parameters."),
                     CClientUIInterface::ICON_WARNING);
 
             return;
