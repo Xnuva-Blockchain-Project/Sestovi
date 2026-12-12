@@ -78,6 +78,7 @@
 #include <exception>
 #include <optional>
 #include <stdexcept>
+#include <span>
 #include <thread>
 #include <tuple>
 #include <variant>
@@ -2149,6 +2150,69 @@ void MaybeResendWalletTxs(WalletContext& context)
     }
 }
 
+
+std::string CWallet::CheckLocalSestoviStake(const COutPoint& kernel) const
+{
+    // The outer wallet lock is released before invoking the chain interface.
+    // Node callbacks use TRY_LOCK to preserve the chain->wallet lock boundary.
+    CPubKey pubkey;
+    auto eligible = [&](const uint256* parent) EXCLUSIVE_LOCKS_REQUIRED(cs_wallet) {
+        AssertLockHeld(cs_wallet);
+        if (IsLocked() || IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS) ||
+            IsWalletFlagSet(WALLET_FLAG_EXTERNAL_SIGNER) ||
+            !IsWalletFlagSet(WALLET_FLAG_DESCRIPTORS) || IsLockedCoin(kernel) ||
+            IsSpent(kernel) || (parent && GetLastBlockHash() != *parent)) return false;
+        const auto* wtx = GetWalletTx(kernel.hash);
+        return wtx && wtx->isConfirmed() && kernel.n < wtx->tx->vout.size() &&
+               !IsTxImmatureCoinBase(*wtx) && IsMine(wtx->tx->vout[kernel.n]);
+    };
+    {
+        LOCK(cs_wallet);
+        if (!eligible(nullptr)) return "wallet-output-ineligible";
+        const auto& script = GetWalletTx(kernel.hash)->tx->vout[kernel.n].scriptPubKey;
+        std::vector<std::vector<unsigned char>> solutions;
+        const auto type = Solver(script, solutions);
+        if (solutions.size() != 1) return "unsupported-script";
+        if (type == TxoutType::PUBKEY) {
+            pubkey = CPubKey(solutions[0].begin(), solutions[0].end());
+        } else if (type == TxoutType::PUBKEYHASH && solutions[0].size() == 20) {
+            const auto provider = GetSolvingProvider(script);
+            const uint160 hash{std::span<const unsigned char>{solutions[0]}};
+            if (!provider || !provider->GetPubKey(ToKeyID(PKHash{hash}), pubkey))
+                return "public-key-unavailable";
+        } else return "unsupported-script";
+        // The legacy reward returns principal to P2PK. Do not sign until this
+        // exact reward script is recognized by the current wallet descriptor set.
+        if (!pubkey.IsFullyValid() || !IsMine(GetScriptForRawPubKey(pubkey)))
+            return "reward-script-not-owned";
+    }
+    return chain().checkLocalSestoviStake(kernel, pubkey,
+        [&](CMutableTransaction& tx, const Coin& coin, const uint256& parent) {
+            TRY_LOCK(cs_wallet, lock);
+            if (!lock || !eligible(&parent) || tx.vin.size() != 1 ||
+                tx.vin[0].prevout != kernel ||
+                GetWalletTx(kernel.hash)->tx->vout[kernel.n] != coin.out ||
+                !IsMine(GetScriptForRawPubKey(pubkey))) return false;
+            std::map<COutPoint, Coin> coins{{kernel, coin}};
+            std::map<int, bilingual_str> errors;
+            return SignTransaction(tx, coins, SIGHASH_ALL, errors);
+        },
+        [&](const uint256& digest, const uint256& parent, std::vector<unsigned char>& sig) {
+            TRY_LOCK(cs_wallet, lock);
+            if (!lock || !eligible(&parent) || !IsMine(GetScriptForRawPubKey(pubkey))) return false;
+            // Key material remains inside the wallet's signer and is never
+            // returned to the node or RPC. Resolve derived descriptor keys too.
+            for (auto* spkm : GetAllScriptPubKeyMans()) {
+                const auto* descriptor = dynamic_cast<const DescriptorScriptPubKeyMan*>(spkm);
+                if (!descriptor) continue;
+                const auto provider = descriptor->GetSigningProvider(pubkey);
+                CKey key;
+                if (provider && provider->GetKey(pubkey.GetID(), key) &&
+                    key.GetPubKey() == pubkey) return key.Sign(digest, sig);
+            }
+            return false;
+        });
+}
 
 bool CWallet::SignTransaction(CMutableTransaction& tx) const
 {

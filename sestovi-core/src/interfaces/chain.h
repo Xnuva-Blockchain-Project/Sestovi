@@ -28,6 +28,7 @@ class CFeeRate;
 class CRPCCommand;
 class CScheduler;
 class Coin;
+class CPubKey;
 class uint256;
 enum class MemPoolRemovalReason;
 enum class RBFTransactionState;
@@ -292,6 +293,13 @@ public:
 
     //! Check if shutdown requested.
     virtual bool shutdownRequested() = 0;
+
+    // In-process, synchronous engineering check. No IPC or network submission.
+    // Signers may be called with cs_main held; they must never wait for a wallet lock.
+    using SestoviInputSigner = std::function<bool(CMutableTransaction&, const Coin&, const uint256&)>;
+    using SestoviBlockSigner = std::function<bool(const uint256&, const uint256&, std::vector<unsigned char>&)>;
+    virtual std::string checkLocalSestoviStake(const COutPoint&, const CPubKey&,
+        const SestoviInputSigner&, const SestoviBlockSigner&) { return "unsupported"; }
 
     //! Send init message.
     virtual void initMessage(const std::string& message) = 0;

@@ -35,6 +35,9 @@
 #include <node/interface_ui.h>
 #include <node/mini_miner.h>
 #include <node/miner.h>
+#include <node/sestovi_stake_producer.h>
+#include <pubkey.h>
+#include <limits>
 #include <node/kernel_notifications.h>
 #include <node/transaction.h>
 #include <node/types.h>
@@ -778,6 +781,61 @@ public:
         return chainman().IsInitialBlockDownload();
     }
     bool shutdownRequested() override { return ShutdownRequested(m_node); }
+    std::string checkLocalSestoviStake(const COutPoint& kernel, const CPubKey& pubkey,
+        const SestoviInputSigner& sign_input, const SestoviBlockSigner& sign_block) override
+    {
+        if (!m_node.chainman || shutdownRequested() || !sign_input || !sign_block)
+            return "not-ready";
+        auto& manager = chainman();
+        LOCK(cs_main);
+        auto* tip = manager.ActiveChain().Tip();
+        if (manager.m_interrupt || manager.m_blockman.LoadingBlocks() ||
+            manager.IsInitialBlockDownload() || !tip || tip != manager.m_best_header ||
+            !tip->IsValid(BLOCK_VALID_SCRIPTS) ||
+            !(tip->nStatus & BLOCK_ASVERU_MODIFIER_KNOWN)) return "not-ready";
+        const auto& params = manager.GetConsensus();
+        const auto* genesis = tip->GetAncestor(0);
+        if (!genesis || genesis->GetBlockHash() != params.hashGenesisBlock)
+            return "wrong-genesis";
+        auto& view = manager.ActiveChainstate().CoinsTip();
+        const Coin principal = view.AccessCoin(kernel);
+        if (principal.IsSpent()) return "spent-or-missing";
+        if (m_node.mempool) {
+            LOCK(m_node.mempool->cs);
+            if (m_node.mempool->isSpent(kernel)) return "mempool-spent";
+        }
+        const auto now = GetTime();
+        if (now <= 0 || now > std::numeric_limits<uint32_t>::max()) return "invalid-time";
+        const auto time = static_cast<uint32_t>(now) & ~params.asveru_stake_timestamp_mask;
+        if (int64_t{time} <= tip->GetSestoviPastTimeLimit()) return "awaiting-next-slot";
+        const auto parent_id = tip->GetBlockHash();
+        const asveru::consensus::StakeOriginReader origin =
+            [&](const CBlockIndex& ancestor, const COutPoint& outpoint)
+                -> std::optional<asveru::consensus::StakeOrigin> {
+            CBlock source;
+            if (!manager.m_blockman.ReadBlock(source, ancestor)) return {};
+            bool mutated = false;
+            if (source.GetHash() != ancestor.GetBlockHash() ||
+                BlockMerkleRoot(source, &mutated) != source.hashMerkleRoot || mutated) return {};
+            for (const auto& tx : source.vtx)
+                if (tx && tx->GetHash() == outpoint.hash)
+                    return asveru::consensus::StakeOrigin{tx, source.GetHash()};
+            return {};
+        };
+        auto candidate = sestovi::producer::BuildSignedStakeCandidate(
+            *tip, view, params, manager.m_versionbitscache.ComputeBlockVersion(tip, params),
+            time, kernel, pubkey, origin,
+            [&](CMutableTransaction& tx) { return !manager.m_interrupt && sign_input(tx, principal, parent_id); },
+            [&](const uint256& digest, std::vector<unsigned char>& sig) {
+                return !manager.m_interrupt && sign_block(digest, parent_id, sig);
+            });
+        if (!candidate) return "no-valid-candidate";
+        if (manager.m_interrupt || shutdownRequested()) return "cancelled";
+        // Full contextual and ConnectBlock dry-run using a disposable UTXO view.
+        // Never call ProcessNewBlock from this engineering-only interface.
+        const auto state = TestBlockValidity(manager.ActiveChainstate(), *candidate, true, true);
+        return state.IsValid() ? "validated-not-submitted" : "candidate-rejected: " + state.ToString();
+    }
     void initMessage(const std::string& message) override { ::uiInterface.InitMessage(message); }
     void initWarning(const bilingual_str& message) override { InitWarning(message); }
     void initError(const bilingual_str& message) override { InitError(message); }

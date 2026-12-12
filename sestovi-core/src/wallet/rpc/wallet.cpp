@@ -19,6 +19,7 @@
 #include <wallet/walletutil.h>
 
 #include <optional>
+#include <limits>
 #include <string_view>
 
 
@@ -30,6 +31,31 @@ static const std::map<uint64_t, std::string> WALLET_FLAG_CAVEATS{
      "destinations in the past. Until this is done, some destinations may "
      "be considered unused, even if the opposite is the case."},
 };
+
+static RPCHelpMan checksestovistake()
+{
+    return RPCHelpMan{"checksestovistake",
+        "Engineering-only check of one explicitly selected wallet staking output. "
+        "Signs a candidate internally and runs full block validation without submission. "
+        "No private key or signed block is returned.",
+        {
+            {"txid", RPCArg::Type::STR_HEX, RPCArg::Optional::NO, "Wallet transaction ID"},
+            {"vout", RPCArg::Type::NUM, RPCArg::Optional::NO, "Output index"},
+        },
+        RPCResult{RPCResult::Type::STR, "", "Engineering check result; never a mined or accepted block"},
+        RPCExamples{HelpExampleCli("checksestovistake", "\"txid\" 0")},
+        [&](const RPCHelpMan&, const JSONRPCRequest& request) -> UniValue {
+            auto wallet = GetWalletForJSONRPCRequest(request);
+            if (!wallet) return UniValue::VNULL;
+            const auto index = request.params[1].getInt<int64_t>();
+            if (index < 0 || index > std::numeric_limits<uint32_t>::max())
+                throw JSONRPCError(RPC_INVALID_PARAMETER, "Output index out of range");
+            wallet->BlockUntilSyncedToCurrentChain();
+            return wallet->CheckLocalSestoviStake(COutPoint{
+                Txid::FromUint256(ParseHashV(request.params[0], "txid")),
+                static_cast<uint32_t>(index)});
+        }};
+}
 
 static RPCHelpMan getwalletinfo()
 {
@@ -925,6 +951,7 @@ std::span<const CRPCCommand> GetWalletRPCCommands()
         {"wallet", &gettransaction},
         {"wallet", &getbalances},
         {"wallet", &getwalletinfo},
+        {"wallet", &checksestovistake},
         {"wallet", &importdescriptors},
         {"wallet", &importprunedfunds},
         {"wallet", &keypoolrefill},
