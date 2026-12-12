@@ -35,3 +35,6 @@ changed adapter or concrete failure justifies it. Do not infer chain replay
 success from process startup alone. The candidate's canonical production
 block policy remains closed; native staking and GUI runtime qualification
 follow separately. No changes to the running network, consensus or emission.
+
+## P11V follow-up
+The compile failure at 4b811ab requires the complete SignalInterrupt header; applied here and to the alpha engineering branch. Replay inputs must be absolute existing regular files. A separate Ubuntu CI workflow compiles only the offline daemon and checks that unmarked startup fails. It does not replay real historical blocks; those must be supplied from independently copied existing chain data. No release artifacts are uploaded.

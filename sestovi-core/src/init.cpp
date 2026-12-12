@@ -940,6 +940,12 @@ static bool CheckSestoviOfflineReplayOptions(const ArgsManager& args)
             return InitError(Untranslated(std::string("Sestovi offline replay rejects ") + option));
         }
     }
+    for (const auto& file : args.GetArgs("-loadblock")) {
+        const auto path = fs::PathFromString(file);
+        if (!path.is_absolute() || !fs::is_regular_file(path)) {
+            return InitError(Untranslated("Sestovi offline replay requires absolute paths to existing copied block files."));
+        }
+    }
     if (args.GetIntArg("-maxconnections", -1) != 0) {
         return InitError(Untranslated("Sestovi offline replay requires -maxconnections=0"));
     }

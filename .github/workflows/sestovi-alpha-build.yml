@@ -1,7 +1,7 @@
-name: Sestovi engineering compile-only evidence
+name: Sestovi isolated offline replay build
 on:
   push:
-    branches: [development/christmas-alpha-20261211]
+    branches: [qualification/sestovi-offline-mainnet-replay]
     paths:
       - 'sestovi-core/**'
       - 'programme/modules/**'
@@ -9,24 +9,17 @@ on:
       - '.github/workflows/sestovi-alpha-build.yml'
       - '.gitmodules'
   workflow_dispatch:
-    inputs:
-      platform:
-        description: Platform to qualify
-        type: choice
-        default: all
-        options:
-          - windows-and-macos
-          - all
-          - ubuntu-x86_64
-          - windows-x86_64
-          - macos-arm64
 permissions:
   contents: read
 jobs:
   build:
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(inputs.platform == 'windows-and-macos' && '{"include":[{"platform":"windows-x86_64","runner":"ubuntu-24.04","host":"x86_64-w64-mingw32"},{"platform":"macos-arm64","runner":"macos-15","host":"arm64-apple-darwin"}]}' || inputs.platform == 'ubuntu-x86_64' && '{"include":[{"platform":"ubuntu-x86_64","runner":"ubuntu-22.04","host":"x86_64-pc-linux-gnu"}]}' || inputs.platform == 'windows-x86_64' && '{"include":[{"platform":"windows-x86_64","runner":"ubuntu-24.04","host":"x86_64-w64-mingw32"}]}' || inputs.platform == 'macos-arm64' && '{"include":[{"platform":"macos-arm64","runner":"macos-15","host":"arm64-apple-darwin"}]}' || '{"include":[{"platform":"ubuntu-x86_64","runner":"ubuntu-22.04","host":"x86_64-pc-linux-gnu"},{"platform":"windows-x86_64","runner":"ubuntu-24.04","host":"x86_64-w64-mingw32"},{"platform":"macos-arm64","runner":"macos-15","host":"arm64-apple-darwin"}]}') }}
+      matrix:
+        include:
+          - platform: ubuntu-x86_64
+            runner: ubuntu-22.04
+            host: x86_64-pc-linux-gnu
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 350
     defaults:
@@ -196,7 +189,7 @@ jobs:
             -DENABLE_WALLET=ON -DXNUVA_ENABLE_RANDOMX=ON -DAURZOLA_ENABLE_QUANTUMSHIELD=ON \
             -DAURZOLA_NATIVE_CPU_MINING=ON -DXNUVA_SHARED_LOCALISATION=ON \
             -DWITH_ZMQ=ON -DWITH_QRENCODE=ON -DBUILD_TESTS=ON \
-            -DASVERU_PRODUCTION_QUALIFICATION=ON -DSESTOVI_ENGINEERING_COMPILE_ONLY=ON ${extra[@]+"${extra[@]}"} 2>&1 | tee evidence/configure.log
+            -DASVERU_PRODUCTION_QUALIFICATION=ON -DSESTOVI_ENGINEERING_COMPILE_ONLY=OFF -DSESTOVI_OFFLINE_REPLAY_ONLY=ON ${extra[@]+"${extra[@]}"} 2>&1 | tee evidence/configure.log
           for flag in BUILD_DAEMON BUILD_CLI BUILD_GUI BUILD_WALLET_TOOL ENABLE_WALLET XNUVA_ENABLE_RANDOMX AURZOLA_ENABLE_QUANTUMSHIELD AURZOLA_NATIVE_CPU_MINING; do
             grep -qx "$flag:BOOL=ON" build/CMakeCache.txt
           done
@@ -207,25 +200,28 @@ jobs:
             grep -Eq '^  IPC \.+ ON([[:space:]]|$)' evidence/configure.log
             grep -Fx "CapnProto_DIR:PATH=$CAPNP/lib/cmake/CapnProto" build/CMakeCache.txt
           fi
-          grep -qx 'SESTOVI_ENGINEERING_COMPILE_ONLY:BOOL=ON' build/CMakeCache.txt
+          grep -qx 'SESTOVI_ENGINEERING_COMPILE_ONLY:BOOL=OFF' build/CMakeCache.txt
+          grep -qx 'SESTOVI_OFFLINE_REPLAY_ONLY:BOOL=ON' build/CMakeCache.txt
           cp build/CMakeCache.txt evidence/
-          cmake --build build --parallel 2 --target src/qt/localisation/xnuva_core_gui/translations.cpp 2>&1 | tee evidence/localisation.log
-          cmake --build build --parallel 2 --target xnuva_daemon xnuva_rpc_cli xnuva_wallet_gui xnuva_wallet_tool 2>&1 | tee evidence/build.log
-      - name: Inspect compiled engineering executables without distributing them
+          cmake --build build --parallel 2 --target xnuva_daemon 2>&1 | tee evidence/build.log
+      - name: Verify offline daemon and reject unmarked startup
         run: |
           set -euxo pipefail
-          suffix=""
-          if [[ "$PLATFORM" == windows-x86_64 ]]; then suffix=.exe; fi
-          for name in sestovid sestovi-cli sestovi-qt sestovi-wallet; do
-            path="build/bin/$name$suffix"
-            if [[ "$PLATFORM" == macos-arm64 && "$name" == sestovi-qt && ! -f "$path" ]]; then
-              path="$(find build -type f -path '*/Contents/MacOS/sestovi-qt' -print -quit)"
-            fi
-            test -f "$path"
-            file "$path" | tee -a evidence/architecture.txt
-            shasum -a 256 "$path" >> evidence/engineering-sha256.txt
-          done
-          printf '%s\n' 'Compile-only evidence; no binaries distributed; node startup prohibited.' > evidence/SCOPE.txt
+          daemon="$PWD/build/bin/sestovid"
+          test -x "$daemon"
+          file "$daemon" | tee evidence/architecture.txt
+          shasum -a 256 "$daemon" > evidence/engineering-sha256.txt
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          touch "$work/sestovi.conf"
+          set +e
+          timeout 45s "$daemon" -chain=main -datadir="$work" -conf="$work/sestovi.conf" -printtoconsole > evidence/unmarked-startup.log 2>&1
+          code=$?
+          set -e
+          test "$code" -ne 0
+          test "$code" -ne 124
+          grep -F 'Sestovi offline replay requires mainnet and an explicitly marked isolated absolute data directory' evidence/unmarked-startup.log
+          printf '%s\n' 'Offline replay daemon compile and unmarked startup rejection only; no historical replay or binary distribution.' > evidence/SCOPE.txt
       - name: Upload engineering evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

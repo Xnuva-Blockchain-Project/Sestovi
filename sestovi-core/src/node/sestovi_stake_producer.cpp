@@ -3,6 +3,7 @@
 #include <addresstype.h>
 #include <chain_identity_security.h>
 #include <validation.h>
+#include <util/signalinterrupt.h>
 #include <kernel/chainparams.h>
 #include <consensus/asveru_block_signature.h>
 #include <consensus/asveru_hybrid_target.h>
