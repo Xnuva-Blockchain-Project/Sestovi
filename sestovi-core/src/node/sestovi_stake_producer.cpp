@@ -81,9 +81,11 @@ std::optional<CBlock> BuildSignedStakeCandidate(
 }
 bool SubmitAuthenticatedStakeCandidate(
     ChainstateManager& manager, const CBlock& block,
-    const std::function<bool()>& session_guard, bool has_peer)
+    const std::function<bool()>& session_guard,
+    const std::function<bool()>& peer_ready)
 {
-    if (!session_guard || !session_guard() || !has_peer || !block.IsProofOfStake() ||
+    if (!session_guard || !peer_ready || !session_guard() || !peer_ready() ||
+        !block.IsProofOfStake() ||
         manager.GetParams().GetChainType() != ChainType::MAIN) return false;
     const auto admission = [&] {
         AssertLockHeld(::cs_main);
@@ -93,7 +95,7 @@ bool SubmitAuthenticatedStakeCandidate(
             tip->GetBlockHash() == block.hashPrevBlock && session_guard() &&
             aurzola::security::CanCreateProductionBlock(
                 aurzola::security::MAINNET_CHAIN_IDENTITY_POLICY, tip,
-                manager.IsInitialBlockDownload(), has_peer);
+                manager.IsInitialBlockDownload(), peer_ready());
     };
     // The policy is deliberately closed while candidate anchors are
     // uncorroborated. This does not change the existing live legacy client.
