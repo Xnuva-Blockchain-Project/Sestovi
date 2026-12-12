@@ -49,6 +49,17 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           mkdir -p evidence
           git rev-parse HEAD > evidence/source-sha.txt
+          # Check shared source identity before spending time building dependencies.
+          check_module() {
+            local module="$1" expected="$2" actual
+            actual="$(git rev-parse "HEAD:programme/modules/$module")"
+            printf '%s %s\n' "$module" "$actual" | tee -a evidence/shield-module-trees.txt
+            test "$actual" = "$expected"
+          }
+          check_module profundus-pq-provider e5c6c435625f6803c7d5322462c1649c6341957e
+          check_module profundus-protected-tx bb2702df86381a4aff7920e7f237a558855554b8
+          check_module profundus-validation 132686818bf6811f69f192852f2f4f58f7116ddb
+          check_module profundus-wallet-keys 0fb5407a616f2060661b6f366153a860e498ec22
           git submodule update --init --recursive modules/pos
           git submodule status --recursive modules/pos | tee evidence/submodules.txt
           git clone --no-checkout https://github.com/Xnuva-Blockchain-Project/Localisation.git modules/localisation
