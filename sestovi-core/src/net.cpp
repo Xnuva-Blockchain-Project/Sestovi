@@ -3386,6 +3386,9 @@ void Discover()
 
 void CConnman::SetNetworkActive(bool active)
 {
+#if SESTOVI_OFFLINE_REPLAY_ONLY
+    active = false;
+#endif
     LogInfo("%s: %s\n", __func__, active);
 
     if (fNetworkActive == active) {
@@ -3493,6 +3496,12 @@ bool CConnman::Start(CScheduler& scheduler, const Options& connOptions)
 {
     AssertLockNotHeld(m_total_bytes_sent_mutex);
     Init(connOptions);
+#if SESTOVI_OFFLINE_REPLAY_ONLY
+    // No peer sockets, DNS seeding, outbound connection or message threads.
+    SetNetworkActive(false);
+    LogInfo("Sestovi offline replay: P2P startup suppressed\\n");
+    return true;
+#endif
 
     if (fListen && !InitBinds(connOptions)) {
         if (m_client_interface) {

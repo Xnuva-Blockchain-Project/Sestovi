@@ -154,7 +154,7 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock()
             m_options.allow_stale_tip_recovery, GetTime());
         if (chainparams.GetChainType() != ChainType::MAIN ||
             (!normal_ready && !recovery_ready)) {
-            throw std::runtime_error("Aurzola: block production disabled pending canonical chain verification");
+            throw std::runtime_error("Sestovi: block production disabled pending canonical chain verification");
         }
     }
     assert(pindexPrev != nullptr);

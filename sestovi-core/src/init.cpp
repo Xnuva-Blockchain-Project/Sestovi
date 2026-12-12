@@ -910,10 +910,50 @@ bool AppInitBasicSetup(const ArgsManager& args, std::atomic<int>& exit_status)
     return true;
 }
 
+#if SESTOVI_OFFLINE_REPLAY_ONLY
+static bool CheckSestoviOfflineReplayOptions(const ArgsManager& args)
+{
+    // Deliberately no live-node cutover: require a separately prepared datadir.
+    if (Params().GetChainType() != ChainType::MAIN ||
+        !args.IsArgSet("-datadir") || !args.GetPathArg("-datadir").is_absolute() ||
+        !fs::is_regular_file(args.GetDataDirNet() / "SESTOVI_OFFLINE_REPLAY_ONLY")) {
+        return InitError(Untranslated("Sestovi offline replay requires mainnet and an explicitly marked isolated absolute data directory."));
+    }
+    // Require explicit isolation settings; do not silently rewrite operator options.
+    for (const auto* option : {"-networkactive", "-listen", "-listenonion", "-dnsseed",
+                               "-fixedseeds", "-discover", "-natpmp", "-i2pacceptincoming",
+                               "-server", "-privatebroadcast", "-enablemainnetmining",
+                               "-recoverstalemainnettip"}) {
+        if (!args.IsArgSet(option) || args.GetBoolArg(option, true)) {
+            return InitError(Untranslated(std::string("Sestovi offline replay requires ") + option + "=0"));
+        }
+    }
+    if (!args.GetBoolArg("-disablewallet", false) ||
+        args.GetArg("-assumevalid", "") != "0" ||
+        args.GetArgs("-loadblock").empty()) {
+        return InitError(Untranslated("Sestovi offline replay requires -disablewallet=1, -assumevalid=0 and explicit -loadblock files."));
+    }
+    for (const auto* option : {"-blocksdir", "-walletdir", "-addnode", "-connect",
+                               "-seednode", "-bind", "-whitebind", "-ipcbind",
+                               "-proxy", "-onion", "-i2psam", "-externalip"}) {
+        if (!args.GetArgs(option).empty()) {
+            return InitError(Untranslated(std::string("Sestovi offline replay rejects ") + option));
+        }
+    }
+    if (args.GetIntArg("-maxconnections", -1) != 0) {
+        return InitError(Untranslated("Sestovi offline replay requires -maxconnections=0"));
+    }
+    return true;
+}
+#endif
+
 bool AppInitParameterInteraction(const ArgsManager& args)
 {
 #if SESTOVI_ENGINEERING_COMPILE_ONLY
     return InitError(Untranslated("Sestovi engineering compile only: node startup prohibited pending integration review."));
+#endif
+#if SESTOVI_OFFLINE_REPLAY_ONLY
+    if (!CheckSestoviOfflineReplayOptions(args)) return false;
 #endif
     const CChainParams& chainparams = Params();
     // ********************************************************* Step 2: parameter interactions
@@ -1421,6 +1461,9 @@ bool AppInitMain(NodeContext& node, interfaces::BlockAndHeaderTipInfo* tip_info)
     return InitError(Untranslated("Sestovi engineering compile only: node startup prohibited pending integration review."));
 #endif
     const ArgsManager& args = *Assert(node.args);
+#if SESTOVI_OFFLINE_REPLAY_ONLY
+    if (!CheckSestoviOfflineReplayOptions(args)) return false;
+#endif
     const CChainParams& chainparams = Params();
 
     auto opt_max_upload = ParseByteUnits(args.GetArg("-maxuploadtarget", DEFAULT_MAX_UPLOAD_TARGET), ByteUnit::M);

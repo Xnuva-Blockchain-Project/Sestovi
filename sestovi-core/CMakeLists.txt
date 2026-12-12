@@ -1,9 +1,15 @@
 # Default build/release interlock remains active.
 option(SESTOVI_ENGINEERING_COMPILE_ONLY "Compile staged Sestovi code with node startup prohibited" OFF)
-if(NOT SESTOVI_ENGINEERING_COMPILE_ONLY)
-  message(FATAL_ERROR "SEST-P11A source staging only: identity consumers, module pins, monetary rules and production preflight require integration review")
+option(SESTOVI_OFFLINE_REPLAY_ONLY "Build an isolated mainnet historical replay candidate; no P2P, wallet or release" OFF)
+if(SESTOVI_ENGINEERING_COMPILE_ONLY AND SESTOVI_OFFLINE_REPLAY_ONLY)
+  message(FATAL_ERROR "Select exactly one Sestovi engineering profile")
+elseif(SESTOVI_OFFLINE_REPLAY_ONLY)
+  message(WARNING "Sestovi offline replay only: not a distribution build")
+elseif(SESTOVI_ENGINEERING_COMPILE_ONLY)
+  message(WARNING "Sestovi engineering compile only: node startup prohibited; not a distribution build")
+else()
+  message(FATAL_ERROR "Sestovi production startup and release remain prohibited pending integration review")
 endif()
-message(WARNING "Sestovi engineering compile only: node startup prohibited; not a distribution build")
 # Copyright (c) 2023-present The Bitcoin Core developers
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or https://opensource.org/license/mit/.
