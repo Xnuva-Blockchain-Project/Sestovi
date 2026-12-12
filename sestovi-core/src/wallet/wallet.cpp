@@ -9,6 +9,7 @@
 #include <addresstype.h>
 #include <blockfilter.h>
 #include <chain.h>
+#include <chainparams.h>
 #include <coins.h>
 #include <common/args.h>
 #include <common/messages.h>
@@ -1078,8 +1079,8 @@ CWalletTx* CWallet::AddToWallet(CTransactionRef tx, const TxState& state, const 
         }
     }
 
-    // Mark inactive coinbase transactions and their descendants as abandoned
-    if (wtx.IsCoinBase() && wtx.isInactive()) {
+    // Inactive generated rewards cannot be independently rebroadcast.
+    if (wtx.IsGeneratedReward() && wtx.isInactive()) {
         std::vector<CWalletTx*> txs{&wtx};
 
         TxStateInactive inactive_state = TxStateInactive{/*abandoned=*/true};
@@ -2017,7 +2018,7 @@ bool CWallet::SubmitTxMemoryPoolAndRelay(CWalletTx& wtx,
     if (wtx.isAbandoned()) return false;
     // Don't try to submit coinbase transactions. These would fail anyway but would
     // cause log spam.
-    if (wtx.IsCoinBase()) return false;
+    if (wtx.IsGeneratedReward()) return false;
     // Don't try to submit conflicted or confirmed transactions.
     if (GetTxDepthInMainChain(wtx) != 0) return false;
 
@@ -2162,7 +2163,10 @@ bool CWallet::SignTransaction(CMutableTransaction& tx) const
         }
         const CWalletTx& wtx = mi->second;
         int prev_height = wtx.state<TxStateConfirmed>() ? wtx.state<TxStateConfirmed>()->confirmed_block_height : 0;
-        coins[input.prevout] = Coin(wtx.tx->vout[input.prevout.n], prev_height, wtx.IsCoinBase());
+        Coin coin(wtx.tx->vout[input.prevout.n], prev_height, wtx.IsCoinBase());
+        coin.fCoinStake = wtx.IsCoinStake();
+        coin.historical_tx_time = wtx.tx->nTime;
+        coins[input.prevout] = std::move(coin);
     }
     std::map<int, bilingual_str> input_errors;
     return SignTransaction(tx, coins, SIGHASH_DEFAULT, input_errors);
@@ -3339,12 +3343,11 @@ int CWallet::GetTxBlocksToMaturity(const CWalletTx& wtx) const
 {
     AssertLockHeld(cs_wallet);
 
-    if (!wtx.IsCoinBase()) {
-        return 0;
-    }
-    int chain_depth = GetTxDepthInMainChain(wtx);
-    assert(chain_depth >= 0); // coinbase tx should not be conflicted
-    return std::max(0, (COINBASE_MATURITY+1) - chain_depth);
+    if (!wtx.IsGeneratedReward()) return 0;
+    const int maturity = Params().GetConsensus().asveru_stake_maturity;
+    const int depth = GetTxDepthInMainChain(wtx);
+    // An orphaned/conflicted generated transaction never becomes spendable.
+    return depth <= 0 ? maturity + 1 : std::max(0, maturity + 1 - depth);
 }
 
 bool CWallet::IsTxImmatureCoinBase(const CWalletTx& wtx) const

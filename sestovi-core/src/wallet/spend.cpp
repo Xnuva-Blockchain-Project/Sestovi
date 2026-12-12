@@ -284,6 +284,9 @@ util::Result<CoinsResult> FetchSelectedInputs(const CWallet& wallet, const CCoin
                 input_bytes = CalculateMaximumSignedInputSize(txout, &wallet, &coin_control);
             }
             const CWalletTx& parent_tx = txo->GetWalletTx();
+            if (wallet.IsTxImmatureCoinBase(parent_tx)) {
+                return util::Error{_("Cannot spend an immature mining or staking output")};
+            }
             if (wallet.GetTxDepthInMainChain(parent_tx) == 0) {
                 if (parent_tx.tx->version == TRUC_VERSION && coin_control.m_version != TRUC_VERSION) {
                     return util::Error{strprintf(_("Can't spend unconfirmed version 3 pre-selected input with a version %d tx"), coin_control.m_version)};

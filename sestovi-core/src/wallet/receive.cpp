@@ -147,7 +147,7 @@ void CachedTxGetAmounts(const CWallet& wallet, const CWalletTx& wtx,
 
     // Compute fee:
     CAmount nDebit = CachedTxGetDebit(wallet, wtx, /*avoid_reuse=*/false);
-    if (nDebit > 0) // debit>0 means we signed/sent this transaction
+    if (nDebit > 0 && !wtx.IsCoinStake()) // coinstake net issuance is not an ordinary fee
     {
         CAmount nValueOut = wtx.tx->GetValueOut();
         nFee = nDebit - nValueOut;
@@ -210,7 +210,7 @@ bool CachedTxIsTrusted(const CWallet& wallet, const CWalletTx& wtx, std::set<Txi
     if (trusted_parents.contains(wtx.GetHash())) return true;
 
     if (wtx.isConfirmed()) return true;
-    if (wtx.isBlockConflicted()) return false;
+    if (wtx.IsGeneratedReward() || wtx.isBlockConflicted()) return false;
     // using wtx's cached debit
     if (!wallet.m_spend_zero_conf_change || !CachedTxIsFromMe(wallet, wtx)) return false;
 

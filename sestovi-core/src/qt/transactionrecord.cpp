@@ -34,6 +34,13 @@ QList<TransactionRecord> TransactionRecord::decomposeTransaction(const interface
     Txid hash = wtx.tx->GetHash();
     std::map<std::string, std::string> mapValue = wtx.value_map;
 
+    // Returned staking principal is not a new reward. Show wallet net change.
+    if (wtx.tx->IsCoinStake()) {
+        parts.append(TransactionRecord(hash, nTime, TransactionRecord::Generated, "",
+                                       nNet < 0 ? nNet : 0, nNet > 0 ? nNet : 0));
+        return parts;
+    }
+
     bool all_from_me = true;
     bool any_from_me = false;
     if (wtx.is_coinbase) {
