@@ -4708,12 +4708,23 @@ void ChainstateManager::ReportHeadersPresync(int64_t height, int64_t timestamp)
 }
 
 /** Store block on disk. If dbp is non-nullptr, the file is known to already reside on disk */
-bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock, BlockValidationState& state, CBlockIndex** ppindex, bool fRequested, const FlatFilePos* dbp, bool* fNewBlock, bool min_pow_checked)
+bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock, BlockValidationState& state, CBlockIndex** ppindex, bool fRequested, const FlatFilePos* dbp, bool* fNewBlock, bool min_pow_checked, const std::function<bool()>& local_stake_admission)
 {
     const CBlock& block = *pblock;
 
     if (fNewBlock) *fNewBlock = false;
     AssertLockHeld(cs_main);
+    // A local stake must extend the current active tip, never use an import
+    // or side-branch path, and remain authorized until header admission.
+    if (local_stake_admission) {
+        const auto* tip = ActiveTip();
+        if (!local_stake_admission() || m_interrupt || !tip || dbp ||
+            !fRequested || !min_pow_checked || !block.IsProofOfStake() ||
+            block.hashPrevBlock != tip->GetBlockHash() ||
+            m_blockman.LookupBlockIndex(block.GetHash())) {
+            return state.Error("local-sestovi-stake-cancelled-or-stale");
+        }
+    }
 
     CBlockIndex *pindexDummy = nullptr;
     CBlockIndex *&pindex = ppindex ? *ppindex : pindexDummy;
@@ -4750,6 +4761,12 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
         } else if (block.IsProofOfStake()) {
             return state.Error("Asveru: stake candidate requires authenticated requested parent view");
         }
+    }
+    // The last cancellation check is before persistent block-index admission.
+    // After admission, normal validation must settle even if the operator stops.
+    if (local_stake_admission && (m_interrupt || !local_stake_admission() ||
+        !validated_full_block_stake.value_or(false))) {
+        return state.Error("local-sestovi-stake-cancelled-before-admission");
     }
     bool accepted_header{AcceptBlockHeader(block, state, &pindex, min_pow_checked, validated_full_block_stake)};
     CheckBlockIndex();
@@ -4850,7 +4867,7 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
     return true;
 }
 
-bool ChainstateManager::ProcessNewBlock(const std::shared_ptr<const CBlock>& block, bool force_processing, bool min_pow_checked, bool* new_block)
+bool ChainstateManager::ProcessNewBlock(const std::shared_ptr<const CBlock>& block, bool force_processing, bool min_pow_checked, bool* new_block, const std::function<bool()>& local_stake_admission)
 {
     AssertLockNotHeld(cs_main);
 
@@ -4868,10 +4885,11 @@ bool ChainstateManager::ProcessNewBlock(const std::shared_ptr<const CBlock>& blo
         // malleability that cause CheckBlock() to fail; see e.g. CVE-2012-2459 and
         // https://lists.linuxfoundation.org/pipermail/bitcoin-dev/2019-February/016697.html.  Because CheckBlock() is
         // not very expensive, the anti-DoS benefits of caching failure (of a definitely-invalid block) are not substantial.
+        if (local_stake_admission && (m_interrupt || !local_stake_admission())) return false;
         bool ret = CheckBlock(*block, state, GetConsensus());
         if (ret) {
             // Store to disk
-            ret = AcceptBlock(block, state, &pindex, force_processing, nullptr, new_block, min_pow_checked);
+            ret = AcceptBlock(block, state, &pindex, force_processing, nullptr, new_block, min_pow_checked, local_stake_admission);
         }
         if (!ret) {
             if (m_options.signals) {

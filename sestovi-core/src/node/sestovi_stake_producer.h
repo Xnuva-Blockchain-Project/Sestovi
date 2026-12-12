@@ -4,6 +4,7 @@
 #include <functional>
 #include <optional>
 class CPubKey;
+class ChainstateManager;
 namespace sestovi::producer {
 using InputSigner = std::function<bool(CMutableTransaction&)>;
 using BlockSigner = std::function<bool(const uint256&, std::vector<unsigned char>&)>;
@@ -17,4 +18,11 @@ std::optional<CBlock> BuildSignedStakeCandidate(
     const asveru::consensus::StakeOriginReader& origin,
     const InputSigner& sign_input, const BlockSigner& sign_block)
     EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
+// Future local admission entry point; never called by validation-only controls.
+// Guard must be nonblocking and must recheck wallet session and cancellation.
+// Chainstate admission independently checks current parent and full validity.
+bool SubmitAuthenticatedStakeCandidate(
+    ChainstateManager& manager, const CBlock& block,
+    const std::function<bool()>& session_guard, bool has_peer)
+    LOCKS_EXCLUDED(::cs_main);
 }

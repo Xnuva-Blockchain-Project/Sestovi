@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include <node/sestovi_stake_producer.h>
 #include <addresstype.h>
+#include <chain_identity_security.h>
+#include <validation.h>
+#include <kernel/chainparams.h>
 #include <consensus/asveru_block_signature.h>
 #include <consensus/asveru_hybrid_target.h>
 #include <consensus/merkle.h>
@@ -75,5 +78,31 @@ std::optional<CBlock> BuildSignedStakeCandidate(
     // This is not full ConnectBlock acceptance. A future caller must use the
     // existing full validation and parent recheck before any submission.
     return block;
+}
+bool SubmitAuthenticatedStakeCandidate(
+    ChainstateManager& manager, const CBlock& block,
+    const std::function<bool()>& session_guard, bool has_peer)
+{
+    if (!session_guard || !session_guard() || !has_peer || !block.IsProofOfStake() ||
+        manager.GetParams().GetChainType() != ChainType::MAIN) return false;
+    const auto admission = [&] {
+        AssertLockHeld(::cs_main);
+        const auto* tip = manager.ActiveChain().Tip();
+        return !manager.m_interrupt && !manager.m_blockman.LoadingBlocks() &&
+            tip && tip == manager.m_best_header && tip->IsValid(BLOCK_VALID_SCRIPTS) &&
+            tip->GetBlockHash() == block.hashPrevBlock && session_guard() &&
+            aurzola::security::CanCreateProductionBlock(
+                aurzola::security::MAINNET_CHAIN_IDENTITY_POLICY, tip,
+                manager.IsInitialBlockDownload(), has_peer);
+    };
+    // The policy is deliberately closed while candidate anchors are
+    // uncorroborated. This does not change the existing live legacy client.
+    if (!WITH_LOCK(::cs_main, return admission())) return false;
+    const auto id = block.GetHash();
+    if (!manager.ProcessNewBlock(std::make_shared<const CBlock>(block),
+            true, true, nullptr, admission)) return false;
+    LOCK(::cs_main);
+    const auto* accepted = manager.m_blockman.LookupBlockIndex(id);
+    return accepted && manager.ActiveChain().Contains(accepted);
 }
 } // namespace sestovi::producer

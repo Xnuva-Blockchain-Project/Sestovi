@@ -20,17 +20,17 @@ struct ChainIdentityPolicy {
     bool production_block_creation_enabled;
 };
 
-// 2026-12-01 Q07C/Q07D-R2/Q07E-R2: independently maintained legacy Europa
-// (Debian), Frankenstein (VPS1), and Phoenix (T620) agree on these values.
-// Normal synchronized mining is permitted only after the local identity,
-// peer and IBD interlocks pass. Stale-tip recovery is not an override.
+// Sestovi historical evidence register (2026-09-02 Zeus dev node).
+// EZHScan read the same RPC; this is not independent corroboration.
+// Until independent replay/corroboration, this engineering branch cannot
+// authorize production block templates or local stake admission.
 inline constexpr ChainIdentityPolicy MAINNET_CHAIN_IDENTITY_POLICY{
-    /* buried_anchor_height = */ 13000,
-    /* genesis_hash = */ "3371d05fac15f3aa5ceb494538e736ea3b9fcb5c78613ef57c0abe3205ac44a3",
-    /* block1_hash = */ "b4bfd0c47191b145e6a74fedc9398cf3b08102418fc23639cca263bb533104e7",
-    /* buried_anchor_hash = */ "fec01c387598a2323026285963474e4d14e990e3b5a9d4cacae6f93bea847e07",
-    /* minimum_chainwork = */ "000000000000000000000000000000000000000000000000000046e2d6b92b7d",
-    /* production_block_creation_enabled = */ true,
+    /* buried_anchor_height = */ 22339,
+    /* genesis_hash = */ "000007a830306520fa2efc02258706ec6bac5514f6396b9313df676ac498e8ee",
+    /* block1_hash = */ "381e0b6ab223358f91579a4b60c661701741ae29fd53f0cc480006e6fdcfacb0",
+    /* buried_anchor_hash = */ "0d623eb2b5d8d66b6ba280a9828da566fe43edd607144151f02322db7cc4397b",
+    /* minimum_chainwork = */ "000000000000000000000000000000000000000000000000349818f2431d5788",
+    /* production_block_creation_enabled = */ false,
 };
 
 // Caller holds cs_main when inspecting the live block index.
@@ -69,9 +69,9 @@ struct StaleTipRecoveryPolicy {
     std::string_view chainwork;
 };
 inline constexpr StaleTipRecoveryPolicy MAINNET_STALE_TIP_RECOVERY{
-    14218,
-    "ad8f55f54713dc1540eba5a11fc7bec838550edc94b8ca8ea86be7941340cc45",
-    "00000000000000000000000000000000000000000000000000004726a4d035cc",
+    -1,
+    "",
+    "",
 };
 
 // Caller holds cs_main. The temporary recovery exception applies only to mining
