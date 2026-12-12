@@ -23,9 +23,11 @@ bool CheckTransaction(const CTransaction& tx, TxValidationState& state)
     }
 
     // Check for negative or overflow output values (see CVE-2010-5139)
-    // With the existing cap, two individually valid amounts cannot overflow
-    // int64_t before the aggregate range check. Keep the same rejection order.
-    static_assert(MAX_MONEY <= std::numeric_limits<CAmount>::max() / 2);
+    // Historical full signed int64 sanity limit is safe with CheckedAdd.
+    for (const auto& output : tx.vout) {
+        if (output.IsEmpty() && !tx.IsCoinBase() && !tx.IsCoinStake())
+            return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-txns-empty-output");
+    }
     using xnuva::tx::OutputResult;
     switch (xnuva::tx::CheckOutputAmounts(
         tx.vout, [](const CTxOut& out) { return out.nValue; }, MAX_MONEY)) {

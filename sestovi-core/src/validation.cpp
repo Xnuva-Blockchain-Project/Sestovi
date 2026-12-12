@@ -2262,33 +2262,18 @@ DisconnectResult Chainstate::DisconnectBlock(const CBlock& block, const CBlockIn
 
 script_verify_flags GetBlockScriptFlags(const CBlockIndex& block_index, const ChainstateManager& chainman)
 {
-    // Preserve Europa's historical P2SH consensus enforcement.
-    script_verify_flags flags{SCRIPT_VERIFY_P2SH};
-
-    if (DeploymentActiveAt(
-            block_index, chainman, Consensus::DEPLOYMENT_DERSIG)) {
-        flags |= SCRIPT_VERIFY_DERSIG;
-    }
-
-    if (DeploymentActiveAt(
-            block_index, chainman, Consensus::DEPLOYMENT_CLTV)) {
+    // Historical Zeus flags; no donor witness activation.
+    const auto& consensus = chainman.GetConsensus();
+    const int64_t time = block_index.GetBlockTime();
+    script_verify_flags flags = SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_DERSIG |
+                                SCRIPT_VERIFY_DERKEY | SCRIPT_VERIFY_LOW_S;
+    if (time > consensus.asveru_protocol_v3_time && time != 1738936391) {
         flags |= SCRIPT_VERIFY_CHECKLOCKTIMEVERIFY;
-    }
-
-    if (DeploymentActiveAt(
-            block_index, chainman, Consensus::DEPLOYMENT_CSV)) {
-        flags |= SCRIPT_VERIFY_CHECKSEQUENCEVERIFY;
-    }
-
-    if (DeploymentActiveAt(
-            block_index, chainman, Consensus::DEPLOYMENT_SEGWIT)) {
-        flags |= SCRIPT_VERIFY_WITNESS;
         flags |= SCRIPT_VERIFY_NULLDUMMY;
     }
-
-    // Europa did not activate Taproot consensus.
-    // No new witness-version rules are activated here.
-
+    if (time > consensus.asveru_protocol_v3_1_time && time != 1738936392) {
+        flags |= SCRIPT_VERIFY_CHECKSEQUENCEVERIFY;
+    }
     return flags;
 }
 
@@ -2551,7 +2536,7 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
 
     // Enforce BIP68 (sequence locks)
     int nLockTimeFlags = 0;
-    if (DeploymentActiveAt(*pindex, m_chainman, Consensus::DEPLOYMENT_CSV)) {
+    if (block.GetBlockTime() > hybrid_params.asveru_protocol_v3_1_time && block.GetBlockTime() != 1738936392) {
         nLockTimeFlags |= LOCKTIME_VERIFY_SEQUENCE;
     }
 
@@ -4397,16 +4382,14 @@ static bool ContextualCheckBlock(const CBlock& block, BlockValidationState& stat
     }
     const int nHeight = pindexPrev->nHeight + 1;
 
-    // Enforce BIP113 (Median Time Past).
-    bool enforce_locktime_median_time_past{false};
-    if (DeploymentActiveAfter(pindexPrev, chainman, Consensus::DEPLOYMENT_CSV)) {
-        assert(pindexPrev != nullptr);
-        enforce_locktime_median_time_past = true;
-    }
-
-    const int64_t nLockTimeCutoff{enforce_locktime_median_time_past ?
-                                      pindexPrev->GetMedianTimePast() :
-                                      block.GetBlockTime()};
+    // Legacy Zeus uses parent GetPastTimeLimit only after V3.1.
+    const auto& consensus = chainman.GetConsensus();
+    const bool v31 = block.GetBlockTime() > consensus.asveru_protocol_v3_1_time &&
+                     block.GetBlockTime() != 1738936392;
+    const bool parent_v2 = pindexPrev->GetBlockTime() > consensus.asveru_protocol_v2_time &&
+                           pindexPrev->GetBlockTime() != 1738936390;
+    const int64_t past_limit = parent_v2 ? pindexPrev->GetBlockTime() : pindexPrev->GetMedianTimePast();
+    const int64_t nLockTimeCutoff = v31 ? past_limit : block.GetBlockTime();
 
     // Check that all transactions are finalized
     for (const auto& tx : block.vtx) {
@@ -4416,7 +4399,7 @@ static bool ContextualCheckBlock(const CBlock& block, BlockValidationState& stat
     }
 
     // Enforce rule that the coinbase starts with serialized block height
-    if (DeploymentActiveAfter(pindexPrev, chainman, Consensus::DEPLOYMENT_HEIGHTINCB))
+    // Historical Zeus checks serialized height for every non-genesis block.
     {
         CScript expect = CScript() << nHeight;
         if (block.vtx[0]->vin[0].scriptSig.size() < expect.size() ||

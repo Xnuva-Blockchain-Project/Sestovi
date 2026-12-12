@@ -100,6 +100,7 @@
 
 /* Define to the full name of this package. */
 #define CLIENT_NAME "@CLIENT_NAME@"
+#cmakedefine01 SESTOVI_ENGINEERING_COMPILE_ONLY
 
 /* Currency-owned display and advertised identity; not consensus policy. */
 #define XNUVA_CURRENCY_NAME "@XNUVA_ID_project_name@"

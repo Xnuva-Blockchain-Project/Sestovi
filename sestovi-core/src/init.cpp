@@ -168,7 +168,7 @@ static constexpr int MIN_CORE_FDS = MIN_LEVELDB_FDS + NUM_FDS_MESSAGE_CAPTURE;
 /**
  * The PID file facilities.
  */
-static const char* AURZOLA_PID_FILENAME = "aurzolad.pid";
+static const char* AURZOLA_PID_FILENAME = "sestovid.pid";
 /**
  * True if this process has created a PID file.
  * Used to determine whether we should remove the PID file on shutdown.
@@ -912,6 +912,9 @@ bool AppInitBasicSetup(const ArgsManager& args, std::atomic<int>& exit_status)
 
 bool AppInitParameterInteraction(const ArgsManager& args)
 {
+#if SESTOVI_ENGINEERING_COMPILE_ONLY
+    return InitError(Untranslated("Sestovi engineering compile only: node startup prohibited pending integration review."));
+#endif
     const CChainParams& chainparams = Params();
     // ********************************************************* Step 2: parameter interactions
 
@@ -1414,6 +1417,9 @@ static ChainstateLoadResult InitAndLoadChainstate(
 
 bool AppInitMain(NodeContext& node, interfaces::BlockAndHeaderTipInfo* tip_info)
 {
+#if SESTOVI_ENGINEERING_COMPILE_ONLY
+    return InitError(Untranslated("Sestovi engineering compile only: node startup prohibited pending integration review."));
+#endif
     const ArgsManager& args = *Assert(node.args);
     const CChainParams& chainparams = Params();
 

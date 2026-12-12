@@ -1,4 +1,4 @@
-name: Sestovi alpha cross-platform candidate build
+name: Sestovi engineering compile-only evidence
 on:
   push:
     branches: [development/christmas-alpha-20261211]
@@ -185,7 +185,7 @@ jobs:
             -DENABLE_WALLET=ON -DXNUVA_ENABLE_RANDOMX=ON -DAURZOLA_ENABLE_QUANTUMSHIELD=ON \
             -DAURZOLA_NATIVE_CPU_MINING=ON -DXNUVA_SHARED_LOCALISATION=ON \
             -DWITH_ZMQ=ON -DWITH_QRENCODE=ON -DBUILD_TESTS=ON \
-            -DASVERU_PRODUCTION_QUALIFICATION=ON ${extra[@]+"${extra[@]}"} 2>&1 | tee evidence/configure.log
+            -DASVERU_PRODUCTION_QUALIFICATION=ON -DSESTOVI_ENGINEERING_COMPILE_ONLY=ON ${extra[@]+"${extra[@]}"} 2>&1 | tee evidence/configure.log
           for flag in BUILD_DAEMON BUILD_CLI BUILD_GUI BUILD_WALLET_TOOL ENABLE_WALLET XNUVA_ENABLE_RANDOMX AURZOLA_ENABLE_QUANTUMSHIELD AURZOLA_NATIVE_CPU_MINING; do
             grep -qx "$flag:BOOL=ON" build/CMakeCache.txt
           done
@@ -196,13 +196,13 @@ jobs:
             grep -Eq '^  IPC \.+ ON([[:space:]]|$)' evidence/configure.log
             grep -Fx "CapnProto_DIR:PATH=$CAPNP/lib/cmake/CapnProto" build/CMakeCache.txt
           fi
+          grep -qx 'SESTOVI_ENGINEERING_COMPILE_ONLY:BOOL=ON' build/CMakeCache.txt
           cp build/CMakeCache.txt evidence/
           cmake --build build --parallel 2 --target src/qt/localisation/xnuva_core_gui/translations.cpp 2>&1 | tee evidence/localisation.log
           cmake --build build --parallel 2 --target xnuva_daemon xnuva_rpc_cli xnuva_wallet_gui xnuva_wallet_tool 2>&1 | tee evidence/build.log
-      - name: Collect qualification artifacts
+      - name: Inspect compiled engineering executables without distributing them
         run: |
           set -euxo pipefail
-          mkdir -p qualification
           suffix=""
           if [[ "$PLATFORM" == windows-x86_64 ]]; then suffix=.exe; fi
           for name in sestovid sestovi-cli sestovi-qt sestovi-wallet; do
@@ -211,34 +211,10 @@ jobs:
               path="$(find build -type f -path '*/Contents/MacOS/sestovi-qt' -print -quit)"
             fi
             test -f "$path"
-            cp "$path" "qualification/$name$suffix"
             file "$path" | tee -a evidence/architecture.txt
-            case "$PLATFORM" in
-              windows*) x86_64-w64-mingw32-objdump -p "$path" | grep 'DLL Name:' >> evidence/runtime-dependencies.txt ;;
-              macos*) otool -L "$path" >> evidence/runtime-dependencies.txt ;;
-              *) ldd "$path" | tee -a evidence/runtime-dependencies.txt ;;
-            esac
+            shasum -a 256 "$path" >> evidence/engineering-sha256.txt
           done
-          if [[ "$PLATFORM" == ubuntu-x86_64 ]]; then
-            if grep -q "not found" evidence/runtime-dependencies.txt; then exit 1; fi
-          fi
-          cp sestovi-core/COPYING qualification/
-          (cd qualification; shasum -a 256 sestovi* > SHA256SUMS)
-          if [[ "$PLATFORM" != windows-x86_64 ]]; then
-            "$SSL/bin/openssl" version | tee evidence/openssl-version.txt
-            "$SSL/bin/openssl" list -signature-algorithms | tee evidence/signatures.txt
-            for alg in ML-DSA-44 ML-DSA-65 ML-DSA-87; do grep -q "$alg" evidence/signatures.txt; done
-            qualification/sestovid --version | tee evidence/daemon-version.txt
-            qualification/sestovi-cli --version | tee evidence/cli-version.txt
-          fi
-          tar -czf qualification-$PLATFORM.tar.gz qualification
-      - name: Upload qualification output (public repository visibility applies)
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: qualification-${{ matrix.platform }}
-          path: qualification-*.tar.gz
-          if-no-files-found: error
-          retention-days: 7
+          printf '%s\n' 'Compile-only evidence; no binaries distributed; node startup prohibited.' > evidence/SCOPE.txt
       - name: Upload engineering evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

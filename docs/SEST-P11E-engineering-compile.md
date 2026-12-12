@@ -1,0 +1,5 @@
+# SEST-P11E — historical script integration and controlled compile
+
+Restore historical DERKEY separately from STRICTENC, P2SH/DERSIG/LOW_S, V3 CLTV/NULLDUMMY, V3.1 CSV and absolute locktime cutoff, and non-genesis height. Reject empty ordinary outputs and remove obsolete half-range assertion because checked accumulation already enforces the full signed historical amount bound. Correct PID filename. Source changes are not qualified behavior.
+
+Default CMake interlock remains fatal. Explicit engineering-only compilation embeds a startup prohibition in both node init paths and CI publishes only logs/hash/architecture evidence, not binaries. No live deployment, packaging, or alpha publication. Remaining: historical input timestamps, V3.1 minimum fees and relative locks, script vectors, wallet/miner/RPC and storage/index consumers, PoS revision reconciliation (legacy submodule 734d514 and modern FetchContent 7349e52 diverge), authenticated chain replay and forward activation. No historical issuance, genesis or live network changes.
