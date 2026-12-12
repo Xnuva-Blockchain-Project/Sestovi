@@ -8,6 +8,7 @@
 #include <coins.h>
 #include <consensus/amount.h>
 #include <consensus/consensus.h>
+#include <consensus/sestovi_historical_rewards.h>
 #include <consensus/tx_locks.h>
 #include <consensus/tx_value.h>
 #include <consensus/validation.h>
@@ -34,7 +35,7 @@ std::pair<int, int64_t> CalculateSequenceLocks(const CTransaction &tx, int flags
     return xnuva::tx::CalculateRelativeLocks(enforce, tx.vin, prevHeights, rules,
         [](const CTxIn& in) { return in.nSequence; },
         [&block](int height) {
-            return Assert(block.GetAncestor(height))->GetMedianTimePast();
+            return Assert(block.GetAncestor(height))->GetSestoviPastTimeLimit();
         });
 }
 
@@ -42,7 +43,7 @@ bool EvaluateSequenceLocks(const CBlockIndex& block, std::pair<int, int64_t> loc
 {
     assert(block.pprev);
     return xnuva::tx::RelativeLocksSatisfied(
-        block.nHeight, block.pprev->GetMedianTimePast(), lockPair);
+        block.nHeight, block.pprev->GetSestoviPastTimeLimit(), lockPair);
 }
 
 bool SequenceLocks(const CTransaction &tx, int flags, std::vector<int>& prevHeights, const CBlockIndex& block)
@@ -102,7 +103,7 @@ int64_t GetTransactionSigOpCost(const CTransaction& tx, const CCoinsViewCache& i
     return nSigOps;
 }
 
-bool Consensus::CheckTxInputs(const CTransaction& tx, TxValidationState& state, const CCoinsViewCache& inputs, int nSpendHeight, CAmount& txfee, int reward_maturity, CAmount* stake_reward)
+bool Consensus::CheckTxInputs(const CTransaction& tx, TxValidationState& state, const CCoinsViewCache& inputs, int nSpendHeight, CAmount& txfee, int reward_maturity, CAmount* stake_reward, int64_t historical_time, bool historical_min_fee)
 {
     if (tx.IsCoinStake() != (stake_reward != nullptr)) {
         return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-coinstake-context");
@@ -123,6 +124,10 @@ bool Consensus::CheckTxInputs(const CTransaction& tx, TxValidationState& state, 
         if (coin.IsRewardOutput() && int64_t{nSpendHeight} - coin.nHeight < reward_maturity) {
             return state.Invalid(TxValidationResult::TX_PREMATURE_SPEND, "bad-txns-premature-spend-of-coinbase",
                 strprintf("tried to spend coinbase at depth %d", nSpendHeight - coin.nHeight));
+        }
+
+        if (historical_time >= 0 && int64_t{coin.historical_tx_time} > historical_time) {
+            return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-txns-time-earlier-than-input");
         }
 
         // Check for negative or overflow input values
@@ -160,5 +165,10 @@ bool Consensus::CheckTxInputs(const CTransaction& tx, TxValidationState& state, 
     }
 
     txfee = *txfee_aux;
+    // Legacy Zeus V3.1 fee: 100000 atomic units per started decimal KB,
+    // including the extra unit at an exact 1000-byte boundary.
+    if (historical_min_fee && txfee < sestovi::monetary::HistoricalMinimumFee(::GetSerializeSize(TX_NO_WITNESS(tx)))) {
+        return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-txns-fee-not-enough");
+    }
     return true;
 }

@@ -38,6 +38,7 @@ bool operator==(const Coin &a, const Coin &b) {
     if (a.IsSpent() && b.IsSpent()) return true;
     return a.fCoinBase == b.fCoinBase &&
            a.fCoinStake == b.fCoinStake &&
+           a.historical_tx_time == b.historical_tx_time &&
            a.nHeight == b.nHeight &&
            a.out == b.out;
 }
@@ -574,6 +575,7 @@ BOOST_AUTO_TEST_CASE(sestovi_coinstake_storage_and_undo)
 {
     Coin original{CTxOut{14 * COIN, CScript{}}, 1000000, false};
     original.fCoinStake = true;
+    original.historical_tx_time = 1738936393;
     BOOST_CHECK(original.IsRewardOutput());
     DataStream encoded{};
     encoded << original;
@@ -594,10 +596,11 @@ BOOST_AUTO_TEST_CASE(sestovi_coinstake_storage_and_undo)
     legacy_stream >> restored;
     BOOST_CHECK(restored == legacy);
     BOOST_CHECK(!restored.IsCoinStake());
-    BOOST_CHECK_THROW(restored.SetStorageCode(Coin::COINSTAKE_FLAG * 2), std::ios_base::failure);
+    BOOST_CHECK_THROW(restored.SetStorageCode(Coin::TXTIME_FLAG * 2), std::ios_base::failure);
     BOOST_CHECK_THROW(restored.SetStorageCode(Coin::COINSTAKE_FLAG | 1), std::ios_base::failure);
     original.Clear();
     BOOST_CHECK(!original.IsRewardOutput());
+    BOOST_CHECK_EQUAL(original.historical_tx_time, 0U);
 }
 
 BOOST_AUTO_TEST_CASE(sestovi_historical_reward_boundary)
@@ -612,6 +615,9 @@ BOOST_AUTO_TEST_CASE(sestovi_historical_reward_boundary)
     BOOST_CHECK(!RewardWithinLimit(6, 5, 0));
     BOOST_CHECK(RewardWithinLimit(std::numeric_limits<CAmount>::max(), std::numeric_limits<CAmount>::max(), 40 * COIN));
     BOOST_CHECK(!RewardWithinLimit(0, -1, 0));
+    BOOST_CHECK_EQUAL(HistoricalMinimumFee(999), 100000);
+    BOOST_CHECK_EQUAL(HistoricalMinimumFee(1000), 200000);
+    BOOST_CHECK_EQUAL(HistoricalMinimumFee(2000), 300000);
 }
 
 const static COutPoint OUTPOINT;

@@ -47,7 +47,9 @@ template <typename T>
 static void TxOutSer(T& ss, const COutPoint& outpoint, const Coin& coin)
 {
     ss << outpoint;
-    ss << static_cast<uint32_t>((coin.nHeight << 1) + coin.fCoinBase);
+    // New staging format commits to both historical reward origin and time.
+    ss << coin.StorageCode();
+    ss << coin.historical_tx_time;
     ss << coin.out;
 }
 

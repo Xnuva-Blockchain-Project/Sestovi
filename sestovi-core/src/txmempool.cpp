@@ -754,6 +754,7 @@ std::optional<Coin> CCoinsViewMemPool::GetCoin(const COutPoint& outpoint) const
     if (ptx) {
         if (outpoint.n < ptx->vout.size()) {
             Coin coin(ptx->vout[outpoint.n], MEMPOOL_HEIGHT, false);
+            coin.historical_tx_time = ptx->nTime;
             m_non_base_coins.emplace(outpoint);
             return coin;
         }
@@ -765,7 +766,9 @@ std::optional<Coin> CCoinsViewMemPool::GetCoin(const COutPoint& outpoint) const
 void CCoinsViewMemPool::PackageAddTransaction(const CTransactionRef& tx)
 {
     for (unsigned int n = 0; n < tx->vout.size(); ++n) {
-        m_temp_added.emplace(COutPoint(tx->GetHash(), n), Coin(tx->vout[n], MEMPOOL_HEIGHT, false));
+        Coin coin(tx->vout[n], MEMPOOL_HEIGHT, false);
+        coin.historical_tx_time = tx->nTime;
+        m_temp_added.emplace(COutPoint(tx->GetHash(), n), std::move(coin));
         m_non_base_coins.emplace(tx->GetHash(), n);
     }
 }

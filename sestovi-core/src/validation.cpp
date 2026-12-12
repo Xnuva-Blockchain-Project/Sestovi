@@ -327,7 +327,7 @@ void Chainstate::MaybeUpdateMempoolForReorg(
         auto it = queuedTx.rbegin();
         while (it != queuedTx.rend()) {
             // ignore validation errors in resurrected transactions
-            if (!fAddToMempool || (*it)->IsCoinBase() ||
+            if (!fAddToMempool || (*it)->IsCoinBase() || (*it)->IsCoinStake() ||
                 AcceptToMemoryPool(*this, *it, GetTime(),
                     /*bypass_limits=*/true, /*test_accept=*/false).m_result_type !=
                         MempoolAcceptResult::ResultType::VALID) {
@@ -907,9 +907,14 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
         return state.Invalid(TxValidationResult::TX_PREMATURE_SPEND, "non-BIP68-final");
     }
 
-    // The mempool holds txs for the next block, so pass height+1 to CheckTxInputs
+    // Legacy timestamp fallback uses node time for transactions omitting nTime.
+    const auto& historical_params = m_active_chainstate.m_chainman.GetConsensus();
+    const int64_t historical_time = tx.nTime ? int64_t{tx.nTime} : GetTime();
+    const bool historical_min_fee = historical_time > historical_params.asveru_protocol_v3_1_time &&
+                                    historical_time != 1738936392;
     if (!Consensus::CheckTxInputs(tx, state, m_view, m_active_chainstate.m_chain.Height() + 1, ws.m_base_fees,
-                                  m_active_chainstate.m_chainman.GetConsensus().asveru_stake_maturity)) {
+                                  historical_params.asveru_stake_maturity, nullptr,
+                                  historical_time, historical_min_fee)) {
         return false; // state filled in by CheckTxInputs
     }
 
@@ -2173,6 +2178,7 @@ int ApplyTxInUndo(Coin&& undo, CCoinsViewCache& view, const COutPoint& out)
             undo.nHeight = alternate.nHeight;
             undo.fCoinBase = alternate.fCoinBase;
             undo.fCoinStake = alternate.fCoinStake;
+            undo.historical_tx_time = alternate.historical_tx_time;
         } else {
             return DISCONNECT_FAILED; // adding output for transaction without known metadata
         }
@@ -2228,7 +2234,7 @@ DisconnectResult Chainstate::DisconnectBlock(const CBlock& block, const CBlockIn
                 COutPoint out(hash, o);
                 Coin coin;
                 bool is_spent = view.SpendCoin(out, &coin);
-                if (!is_spent || tx.vout[o] != coin.out || pindex->nHeight != coin.nHeight || is_coinbase != coin.fCoinBase || tx.IsCoinStake() != coin.IsCoinStake()) {
+                if (!is_spent || tx.vout[o] != coin.out || pindex->nHeight != coin.nHeight || is_coinbase != coin.fCoinBase || tx.IsCoinStake() != coin.IsCoinStake() || tx.nTime != coin.historical_tx_time) {
                     if (!is_bip30_exception) {
                         fClean = false; // transaction output mismatch
                     }
@@ -2595,9 +2601,13 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
             CAmount txfee = 0;
             TxValidationState tx_state;
             const bool contextual_stake = block.IsProofOfStake() && i == 1 && tx.IsCoinStake();
+            const int64_t historical_time = tx.nTime ? int64_t{tx.nTime} : GetTime();
+            const bool historical_min_fee = historical_time > hybrid_params.asveru_protocol_v3_1_time &&
+                                            historical_time != 1738936392;
             if (!Consensus::CheckTxInputs(tx, tx_state, view, pindex->nHeight, txfee,
                                          hybrid_params.asveru_stake_maturity,
-                                         contextual_stake ? &actual_stake_reward : nullptr)) {
+                                         contextual_stake ? &actual_stake_reward : nullptr,
+                                         historical_time, historical_min_fee)) {
                 // Any transaction validation failure in ConnectBlock is a block consensus failure
                 state.Invalid(BlockValidationResult::BLOCK_CONSENSUS,
                               tx_state.GetRejectReason(),

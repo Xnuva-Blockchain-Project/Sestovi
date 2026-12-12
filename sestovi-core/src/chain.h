@@ -249,6 +249,12 @@ public:
         return pbegin[(pend - pbegin) / 2];
     }
 
+    // Historical Zeus protocol V2 time is identical on all three networks.
+    int64_t GetSestoviPastTimeLimit() const
+    {
+        return GetBlockTime() > 1738936390 ? GetBlockTime() : GetMedianTimePast();
+    }
+
     std::string ToString() const;
 
     //! Check whether this block index entry is valid up to the passed validity level.

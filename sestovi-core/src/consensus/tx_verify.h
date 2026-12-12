@@ -30,7 +30,8 @@ namespace Consensus {
  * Preconditions: tx.IsCoinBase() is false.
  */
 [[nodiscard]] bool CheckTxInputs(const CTransaction& tx, TxValidationState& state, const CCoinsViewCache& inputs, int nSpendHeight, CAmount& txfee,
-                                 int reward_maturity = COINBASE_MATURITY, CAmount* stake_reward = nullptr);
+                                 int reward_maturity = COINBASE_MATURITY, CAmount* stake_reward = nullptr,
+                                 int64_t historical_time = -1, bool historical_min_fee = false);
 } // namespace Consensus
 
 /** Auxiliary functions for transaction validation (ideally should not be exposed) */

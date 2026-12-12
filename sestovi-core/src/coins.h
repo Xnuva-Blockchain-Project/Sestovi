@@ -31,6 +31,7 @@
  * Serialized format:
  * - VARINT((coinbase ? 1 : 0) | (height << 1) | (coinstake ? 1ULL << 32 : 0))
  * - the non-spent CTxOut (via TxOutCompression)
+ * - optional nonzero uint32 historical transaction time (bit 33 in storage code)
  */
 class Coin
 {
@@ -47,20 +48,36 @@ public:
     // Historical Zeus coinstake origin. Persist independently of coinbase.
     bool fCoinStake{false};
     static constexpr uint64_t COINSTAKE_FLAG = uint64_t{1} << 32;
+    static constexpr uint64_t TXTIME_FLAG = uint64_t{1} << 33;
+    uint32_t historical_tx_time{0};
 
     bool IsCoinStake() const { return fCoinStake; }
     bool IsRewardOutput() const { return IsCoinBase() || IsCoinStake(); }
 
     uint64_t StorageCode() const {
         if (fCoinBase && fCoinStake) throw std::ios_base::failure("invalid coin reward origin");
-        return uint64_t{nHeight} * 2 + fCoinBase + (fCoinStake ? COINSTAKE_FLAG : 0);
+        return uint64_t{nHeight} * 2 + fCoinBase + (fCoinStake ? COINSTAKE_FLAG : 0) +
+               (historical_tx_time ? TXTIME_FLAG : 0);
     }
     void SetStorageCode(uint64_t code) {
-        if (code >= COINSTAKE_FLAG * 2 || ((code & COINSTAKE_FLAG) && (code & 1)))
+        if (code >= TXTIME_FLAG * 2 || ((code & COINSTAKE_FLAG) && (code & 1)))
             throw std::ios_base::failure("invalid Sestovi coin metadata");
         nHeight = static_cast<uint32_t>(code) >> 1;
         fCoinBase = code & 1;
         fCoinStake = (code & COINSTAKE_FLAG) != 0;
+        historical_tx_time = 0;
+    }
+    template<typename Stream>
+    void SerializeHistoricalTime(Stream& s) const {
+        if (historical_tx_time) ::Serialize(s, historical_tx_time);
+    }
+    template<typename Stream>
+    void UnserializeHistoricalTime(Stream& s, uint64_t code) {
+        historical_tx_time = 0;
+        if (code & TXTIME_FLAG) {
+            ::Unserialize(s, historical_tx_time);
+            if (!historical_tx_time) throw std::ios_base::failure("noncanonical historical transaction time");
+        }
     }
 
     //! construct a Coin from a CTxOut and height/coinbase information.
@@ -71,6 +88,7 @@ public:
         out.SetNull();
         fCoinBase = false;
         fCoinStake = false;
+        historical_tx_time = 0;
         nHeight = 0;
     }
 
@@ -87,6 +105,7 @@ public:
         const uint64_t code = StorageCode();
         ::Serialize(s, VARINT(code));
         ::Serialize(s, Using<TxOutCompression>(out));
+        SerializeHistoricalTime(s);
     }
 
     template<typename Stream>
@@ -95,6 +114,7 @@ public:
         ::Unserialize(s, VARINT(code));
         SetStorageCode(code);
         ::Unserialize(s, Using<TxOutCompression>(out));
+        UnserializeHistoricalTime(s, code);
     }
 
     /** Either this coin never existed (see e.g. coinEmpty in coins.cpp), or it

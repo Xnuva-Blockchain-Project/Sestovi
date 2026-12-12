@@ -148,6 +148,7 @@ void AddCoins(CCoinsViewCache& cache, const CTransaction &tx, int nHeight, bool 
         // deal with the pre-BIP30 occurrences of duplicate coinbase transactions.
         Coin coin(tx.vout[i], nHeight, fCoinbase);
         coin.fCoinStake = tx.IsCoinStake();
+        coin.historical_tx_time = tx.nTime;
         cache.AddCoin(COutPoint(txid, i), std::move(coin), overwrite);
     }
 }

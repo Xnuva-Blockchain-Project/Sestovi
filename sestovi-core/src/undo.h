@@ -30,6 +30,7 @@ struct TxInUndoFormatter
             ::Serialize(s, (unsigned char)0);
         }
         ::Serialize(s, Using<TxOutCompression>(txout.out));
+        txout.SerializeHistoricalTime(s);
     }
 
     template<typename Stream>
@@ -45,6 +46,7 @@ struct TxInUndoFormatter
             ::Unserialize(s, VARINT(nVersionDummy));
         }
         ::Unserialize(s, Using<TxOutCompression>(txout.out));
+        txout.UnserializeHistoricalTime(s, nCode);
     }
 };
 
