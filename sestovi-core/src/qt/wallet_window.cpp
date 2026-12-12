@@ -296,6 +296,12 @@ void BitcoinGUI::createActions()
     historyAction->setCheckable(true);
     historyAction->setShortcut(QKeySequence(QStringLiteral("Alt+4")));
     tabGroup->addAction(historyAction);
+    stakingAction = new QAction(platformStyle->SingleColorIcon(":/icons/tx_mined"), tr("&Staking"), this);
+    stakingAction->setStatusTip(tr("Show staking validation controls"));
+    stakingAction->setCheckable(true);
+    stakingAction->setShortcut(QKeySequence(QStringLiteral("Alt+6")));
+    tabGroup->addAction(stakingAction);
+    connect(stakingAction, &QAction::triggered, this, &BitcoinGUI::gotoStakingPage);
 #ifdef AURZOLA_NATIVE_CPU_MINING
     m_mining_action = new QAction(platformStyle->SingleColorIcon(":/icons/tx_mined"), tr("&Mining"), this);
     m_mining_action->setStatusTip(tr("Manage CPU mining"));
@@ -660,6 +666,7 @@ void BitcoinGUI::createToolBars()
         toolbar->addAction(sendCoinsAction);
         toolbar->addAction(receiveCoinsAction);
         toolbar->addAction(historyAction);
+        toolbar->addAction(stakingAction);
 #ifdef AURZOLA_NATIVE_CPU_MINING
         toolbar->addAction(m_mining_action);
 #endif
@@ -898,6 +905,7 @@ void BitcoinGUI::setWalletActionsEnabled(bool enabled)
     sendCoinsAction->setEnabled(enabled);
     receiveCoinsAction->setEnabled(enabled);
     historyAction->setEnabled(enabled && !isPrivacyModeActivated());
+    stakingAction->setEnabled(enabled);
 #ifdef AURZOLA_NATIVE_CPU_MINING
     m_mining_action->setEnabled(enabled);
     if (!enabled && m_wallet_pages) {
@@ -1075,6 +1083,18 @@ void BitcoinGUI::gotoMiningPage()
     m_wallet_pages->setCurrentWidget(m_cpu_mining.get());
 }
 #endif
+
+void BitcoinGUI::gotoStakingPage()
+{
+#ifdef ENABLE_WALLET
+    if (!walletFrame || !walletFrame->currentWalletModel()) return;
+    stakingAction->setChecked(true);
+#ifdef AURZOLA_NATIVE_CPU_MINING
+    if (m_wallet_pages) m_wallet_pages->setCurrentWidget(walletFrame);
+#endif
+    walletFrame->gotoStakingPage();
+#endif
+}
 
 void BitcoinGUI::gotoOverviewPage()
 {

@@ -1,0 +1,3 @@
+# SEST-P11N — dedicated staking page
+
+Adapt Uminta's dedicated start/stop/status interface to the current Sestovi validation-only wallet controls. Add a toolbar tab and per-wallet page, no popup miner or automatic startup. Status is read from the backend; no fabricated reward or accepted-block metrics. Explicitly label engineering validation only. The existing scheduler owns the validation session; wallet lock, unload and explicit stop revoke it. GUI visual and functional acceptance and localisation regeneration remain pending. The modern startup interlock and live submission hold are unchanged; no current network changes.

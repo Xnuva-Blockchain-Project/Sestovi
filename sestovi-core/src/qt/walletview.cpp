@@ -25,6 +25,9 @@
 #include <QAction>
 #include <QFileDialog>
 #include <QHBoxLayout>
+#include <QLabel>
+#include <QTimer>
+#include <interfaces/wallet.h>
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QVBoxLayout>
@@ -73,6 +76,57 @@ WalletView::WalletView(WalletModel* wallet_model, const PlatformStyle* _platform
     addWidget(transactionsPage);
     addWidget(receiveCoinsPage);
     addWidget(sendCoinsPage);
+
+    // Dedicated per-wallet page, using the same start/stop/status pattern as
+    // Uminta. The Sestovi backend currently performs validation only.
+    stakingPage = new QWidget(this);
+    auto* stakingLayout = new QVBoxLayout(stakingPage);
+    auto* heading = new QLabel(tr("Staking"), stakingPage);
+    auto headingFont = heading->font();
+    headingFont.setBold(true);
+    headingFont.setPointSize(headingFont.pointSize() + 3);
+    heading->setFont(headingFont);
+    stakingLayout->addWidget(heading);
+    auto* notice = new QLabel(tr("Engineering validation only. No stake blocks are submitted and no rewards are earned."), stakingPage);
+    notice->setWordWrap(true);
+    stakingLayout->addWidget(notice);
+    auto* status = new QLabel(stakingPage);
+    status->setTextFormat(Qt::PlainText);
+    status->setWordWrap(true);
+    status->setObjectName("stakingStatus");
+    stakingLayout->addWidget(status);
+    auto* buttons = new QHBoxLayout();
+    auto* start = new QPushButton(tr("Start staking check"), stakingPage);
+    auto* stop = new QPushButton(tr("Stop staking check"), stakingPage);
+    start->setObjectName("stakingStart");
+    stop->setObjectName("stakingStop");
+    buttons->addWidget(start);
+    buttons->addWidget(stop);
+    stakingLayout->addLayout(buttons);
+    stakingLayout->addStretch();
+    auto refresh = [this, status, start, stop] {
+        auto& wallet = walletModel->wallet();
+        const auto current = wallet.sestoviStakeCheckStatus();
+        status->setText(QString::fromStdString(current));
+        start->setEnabled(current != "unsupported" && !wallet.isLocked() &&
+            !wallet.privateKeysDisabled() && !wallet.hasExternalSigner());
+        stop->setEnabled(current != "unsupported");
+    };
+    connect(start, &QPushButton::clicked, this, [this, status, refresh] {
+        const auto result = walletModel->wallet().startSestoviAutoStakeCheck();
+        refresh();
+        status->setText(QString::fromStdString(result));
+    });
+    connect(stop, &QPushButton::clicked, this, [this, refresh] {
+        walletModel->wallet().stopSestoviStakeCheck();
+        refresh();
+    });
+    auto* timer = new QTimer(stakingPage);
+    connect(timer, &QTimer::timeout, this, [this, refresh] {
+        if (currentWidget() == stakingPage && isVisible()) refresh();
+    });
+    timer->start(1000);
+    addWidget(stakingPage);
 
     connect(overviewPage, &OverviewPage::transactionClicked, this, &WalletView::transactionClicked);
     // Clicking on a transaction on the overview pre-selects the transaction on the transaction history page
@@ -141,6 +195,11 @@ void WalletView::processNewTransaction(const QModelIndex& parent, int start, int
     QString label = GUIUtil::HtmlEscape(ttm->data(index, TransactionTableModel::LabelRole).toString());
 
     Q_EMIT incomingTransaction(date, walletModel->getOptionsModel()->getDisplayUnit(), amount, type, address, label, GUIUtil::HtmlEscape(walletModel->getWalletName()));
+}
+
+void WalletView::gotoStakingPage()
+{
+    setCurrentWidget(stakingPage);
 }
 
 void WalletView::gotoOverviewPage()
