@@ -299,6 +299,7 @@ public:
     using SestoviInputSigner = std::function<bool(CMutableTransaction&, const Coin&, const uint256&)>;
     using SestoviBlockSigner = std::function<bool(const uint256&, const uint256&, std::vector<unsigned char>&)>;
     using SestoviAdmissionGuard = std::function<bool(const uint256&)>;
+    virtual bool sestoviStakeSubmissionEnabled() const { return false; }
     virtual std::string checkLocalSestoviStake(const COutPoint&, const CPubKey&,
         const SestoviInputSigner&, const SestoviBlockSigner&,
         const SestoviAdmissionGuard& = {}) { return "unsupported"; }

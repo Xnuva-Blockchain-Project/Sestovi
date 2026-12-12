@@ -78,7 +78,7 @@ WalletView::WalletView(WalletModel* wallet_model, const PlatformStyle* _platform
     addWidget(sendCoinsPage);
 
     // Dedicated per-wallet page, using the same start/stop/status pattern as
-    // Uminta. The Sestovi backend currently performs validation only.
+    // Uminta. Separate dry-run and native submission controls.
     stakingPage = new QWidget(this);
     auto* stakingLayout = new QVBoxLayout(stakingPage);
     auto* heading = new QLabel(tr("Staking"), stakingPage);
@@ -87,7 +87,7 @@ WalletView::WalletView(WalletModel* wallet_model, const PlatformStyle* _platform
     headingFont.setPointSize(headingFont.pointSize() + 3);
     heading->setFont(headingFont);
     stakingLayout->addWidget(heading);
-    auto* notice = new QLabel(tr("Engineering validation only. No stake blocks are submitted and no rewards are earned."), stakingPage);
+    auto* notice = new QLabel(stakingPage);
     notice->setWordWrap(true);
     stakingLayout->addWidget(notice);
     auto* status = new QLabel(stakingPage);
@@ -97,23 +97,38 @@ WalletView::WalletView(WalletModel* wallet_model, const PlatformStyle* _platform
     stakingLayout->addWidget(status);
     auto* buttons = new QHBoxLayout();
     auto* start = new QPushButton(tr("Start staking check"), stakingPage);
-    auto* stop = new QPushButton(tr("Stop staking check"), stakingPage);
+    auto* submit = new QPushButton(tr("Start staking"), stakingPage);
+    auto* stop = new QPushButton(tr("Stop staking"), stakingPage);
     start->setObjectName("stakingStart");
+    submit->setObjectName("stakingSubmit");
+    submit->setEnabled(false);
     stop->setObjectName("stakingStop");
     buttons->addWidget(start);
+    buttons->addWidget(submit);
     buttons->addWidget(stop);
     stakingLayout->addLayout(buttons);
     stakingLayout->addStretch();
-    auto refresh = [this, status, start, stop] {
+    auto refresh = [this, status, notice, start, submit, stop] {
         auto& wallet = walletModel->wallet();
         const auto current = wallet.sestoviStakeCheckStatus();
         status->setText(QString::fromStdString(current));
-        start->setEnabled(current != "unsupported" && !wallet.isLocked() &&
-            !wallet.privateKeysDisabled() && !wallet.hasExternalSigner());
+        const bool eligible = current != "unsupported" && !wallet.isLocked() &&
+            !wallet.privateKeysDisabled() && !wallet.hasExternalSigner();
+        const bool enabled = wallet.sestoviStakeSubmissionEnabled();
+        notice->setText(enabled
+            ? tr("Staking checks do not submit blocks. Start staking explicitly to request native block submission.")
+            : tr("Native staking submission is unavailable pending canonical blockchain verification. Staking checks do not earn rewards."));
+        start->setEnabled(eligible);
+        submit->setEnabled(eligible && enabled);
         stop->setEnabled(current != "unsupported");
     };
     connect(start, &QPushButton::clicked, this, [this, status, refresh] {
         const auto result = walletModel->wallet().startSestoviAutoStakeCheck();
+        refresh();
+        status->setText(QString::fromStdString(result));
+    });
+    connect(submit, &QPushButton::clicked, this, [this, status, refresh] {
+        const auto result = walletModel->wallet().startSestoviStaking();
         refresh();
         status->setText(QString::fromStdString(result));
     });

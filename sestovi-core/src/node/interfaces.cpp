@@ -784,6 +784,10 @@ public:
         return chainman().IsInitialBlockDownload();
     }
     bool shutdownRequested() override { return ShutdownRequested(m_node); }
+    bool sestoviStakeSubmissionEnabled() const override
+    {
+        return aurzola::security::MAINNET_CHAIN_IDENTITY_POLICY.production_block_creation_enabled;
+    }
     std::string checkLocalSestoviStake(const COutPoint& kernel, const CPubKey& pubkey,
         const SestoviInputSigner& sign_input, const SestoviBlockSigner& sign_block,
         const SestoviAdmissionGuard& submit_guard) override

@@ -2193,6 +2193,8 @@ std::string CWallet::StartSestoviStakeCheck(const COutPoint& kernel)
 std::string CWallet::StartSestoviAutoStakeCheck(bool submit)
 {
     LOCK(cs_wallet);
+    if (submit && (!HaveChain() || !chain().sestoviStakeSubmissionEnabled()))
+        return "canonical-policy-closed";
     if (m_sestovi_stake_unloading || !HaveChain() || IsLocked() ||
         IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS) ||
         IsWalletFlagSet(WALLET_FLAG_EXTERNAL_SIGNER) ||

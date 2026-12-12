@@ -145,6 +145,11 @@ public:
     bool unlock(const SecureString& wallet_passphrase) override { return m_wallet->Unlock(wallet_passphrase); }
     bool isLocked() override { return m_wallet->IsLocked(); }
     std::string startSestoviAutoStakeCheck() override { return m_wallet->StartSestoviAutoStakeCheck(); }
+    bool sestoviStakeSubmissionEnabled() override
+    {
+        return m_wallet->HaveChain() && m_wallet->chain().sestoviStakeSubmissionEnabled();
+    }
+    std::string startSestoviStaking() override { return m_wallet->StartSestoviAutoStakeCheck(true); }
     void stopSestoviStakeCheck() override { m_wallet->StopSestoviStakeCheck(); }
     std::string sestoviStakeCheckStatus() override { return m_wallet->SestoviStakeCheckStatus(); }
     bool changeWalletPassphrase(const SecureString& old_wallet_passphrase,
