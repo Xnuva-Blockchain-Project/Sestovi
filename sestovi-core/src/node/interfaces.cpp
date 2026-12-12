@@ -64,6 +64,8 @@
 #include <util/translation.h>
 #include <validation.h>
 #include <validationinterface.h>
+#include <util/time.h>
+#include <versionbits.h>
 
 #include <bitcoin-build-config.h> // IWYU pragma: keep
 

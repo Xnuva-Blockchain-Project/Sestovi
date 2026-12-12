@@ -165,6 +165,7 @@ bool AddWallet(WalletContext& context, const std::shared_ptr<CWallet>& wallet)
 bool RemoveWallet(WalletContext& context, const std::shared_ptr<CWallet>& wallet, std::optional<bool> load_on_start, std::vector<bilingual_str>& warnings)
 {
     assert(wallet);
+    wallet->StopSestoviStakeCheck(true);
 
     interfaces::Chain& chain = wallet->chain();
     std::string name = wallet->GetName();
@@ -2151,14 +2152,96 @@ void MaybeResendWalletTxs(WalletContext& context)
 }
 
 
-std::string CWallet::CheckLocalSestoviStake(const COutPoint& kernel) const
+void CWallet::StopSestoviStakeLocked(std::string status)
+{
+    AssertLockHeld(cs_wallet);
+    if (m_sestovi_stake_epoch) m_sestovi_stake_epoch->store(false);
+    m_sestovi_stake_epoch.reset();
+    m_sestovi_stake_kernel.reset();
+    m_sestovi_stake_status = std::move(status);
+}
+
+void CWallet::StopSestoviStakeCheck(bool unloading)
+{
+    LOCK(cs_wallet);
+    if (unloading) m_sestovi_stake_unloading = true;
+    StopSestoviStakeLocked(unloading ? "unloading" : "stopped");
+}
+
+std::string CWallet::StartSestoviStakeCheck(const COutPoint& kernel)
+{
+    LOCK(cs_wallet);
+    if (m_sestovi_stake_unloading || !HaveChain() || IsLocked() ||
+        IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS) ||
+        IsWalletFlagSet(WALLET_FLAG_EXTERNAL_SIGNER) ||
+        !IsWalletFlagSet(WALLET_FLAG_DESCRIPTORS) || IsLockedCoin(kernel) ||
+        IsSpent(kernel)) return "wallet-output-ineligible";
+    const auto* wtx = GetWalletTx(kernel.hash);
+    if (!wtx || !wtx->isConfirmed() || kernel.n >= wtx->tx->vout.size() ||
+        IsTxImmatureCoinBase(*wtx) || !IsMine(wtx->tx->vout[kernel.n]))
+        return "wallet-output-ineligible";
+    StopSestoviStakeLocked("replaced");
+    m_sestovi_stake_kernel = kernel;
+    m_sestovi_stake_epoch = std::make_shared<std::atomic_bool>(true);
+    m_sestovi_stake_status = "checking-not-submitting";
+    return m_sestovi_stake_status;
+}
+
+std::string CWallet::SestoviStakeCheckStatus() const
+{
+    LOCK(cs_wallet);
+    return m_sestovi_stake_status;
+}
+
+void CWallet::TickSestoviStakeCheck()
+{
+    std::optional<COutPoint> kernel;
+    std::shared_ptr<std::atomic_bool> epoch;
+    {
+        LOCK(cs_wallet);
+        if (!m_sestovi_stake_kernel || !m_sestovi_stake_epoch) return;
+        if (m_sestovi_stake_unloading || IsLocked() ||
+            IsSpent(*m_sestovi_stake_kernel) || IsLockedCoin(*m_sestovi_stake_kernel)) {
+            StopSestoviStakeLocked("wallet-output-unavailable");
+            return;
+        }
+        kernel = m_sestovi_stake_kernel;
+        epoch = m_sestovi_stake_epoch;
+    }
+    // Never hold cs_wallet while entering chain validation. The shared epoch
+    // is revoked by stop, wallet lock, unload or a replacement session.
+    if (chain().shutdownRequested()) {
+        StopSestoviStakeCheck();
+        return;
+    }
+    std::string result;
+    try {
+        result = CheckLocalSestoviStake(*kernel, epoch);
+    } catch (const std::exception& e) {
+        WalletLogPrintf("Sestovi staking check failed: %s\n", e.what());
+        result = "check-error";
+    }
+    LOCK(cs_wallet);
+    if (m_sestovi_stake_epoch != epoch || !epoch->load()) return;
+    if (result == "wallet-output-ineligible" || result == "reward-script-not-owned" ||
+        result == "unsupported-script" || result == "public-key-unavailable" ||
+        result == "unsupported" || result == "wrong-genesis" || result == "check-error") {
+        StopSestoviStakeLocked(result);
+    } else {
+        m_sestovi_stake_status = std::move(result);
+    }
+}
+
+std::string CWallet::CheckLocalSestoviStake(const COutPoint& kernel,
+    const std::shared_ptr<std::atomic_bool>& epoch) const
 {
     // The outer wallet lock is released before invoking the chain interface.
     // Node callbacks use TRY_LOCK to preserve the chain->wallet lock boundary.
     CPubKey pubkey;
     auto eligible = [&](const uint256* parent) EXCLUSIVE_LOCKS_REQUIRED(cs_wallet) {
         AssertLockHeld(cs_wallet);
-        if (IsLocked() || IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS) ||
+        if (m_sestovi_stake_unloading || (epoch && !epoch->load()) ||
+            IsLocked() || IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS) ||
             IsWalletFlagSet(WALLET_FLAG_EXTERNAL_SIGNER) ||
             !IsWalletFlagSet(WALLET_FLAG_DESCRIPTORS) || IsLockedCoin(kernel) ||
             IsSpent(kernel) || (parent && GetLastBlockHash() != *parent)) return false;
@@ -3438,6 +3521,7 @@ bool CWallet::Lock()
 
     {
         LOCK2(m_relock_mutex, cs_wallet);
+        StopSestoviStakeLocked("wallet-locked");
         if (!vMasterKey.empty()) {
             memory_cleanse(vMasterKey.data(), vMasterKey.size() * sizeof(decltype(vMasterKey)::value_type));
             vMasterKey.clear();

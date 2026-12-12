@@ -310,6 +310,12 @@ class CWallet final : public WalletStorage, public interfaces::Chain::Notificati
 {
 private:
     CKeyingMaterial vMasterKey GUARDED_BY(cs_wallet);
+    // Ephemeral opt-in staking qualification session. Never restored on restart.
+    std::optional<COutPoint> m_sestovi_stake_kernel GUARDED_BY(cs_wallet);
+    std::shared_ptr<std::atomic_bool> m_sestovi_stake_epoch GUARDED_BY(cs_wallet);
+    std::string m_sestovi_stake_status GUARDED_BY(cs_wallet){"stopped"};
+    bool m_sestovi_stake_unloading GUARDED_BY(cs_wallet){false};
+    void StopSestoviStakeLocked(std::string status) EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
 
     bool Unlock(const CKeyingMaterial& vMasterKeyIn);
 
@@ -659,7 +665,12 @@ public:
     /** Fetch the inputs and sign with SIGHASH_ALL. */
     bool SignTransaction(CMutableTransaction& tx) const EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
     // Explicit one-output engineering check; never broadcasts or exports keys.
-    std::string CheckLocalSestoviStake(const COutPoint& kernel) const;
+    std::string CheckLocalSestoviStake(const COutPoint& kernel,
+        const std::shared_ptr<std::atomic_bool>& epoch = {}) const;
+    std::string StartSestoviStakeCheck(const COutPoint& kernel);
+    void StopSestoviStakeCheck(bool unloading = false);
+    std::string SestoviStakeCheckStatus() const;
+    void TickSestoviStakeCheck();
     /** Sign the tx given the input coins and sighash. */
     bool SignTransaction(CMutableTransaction& tx, const std::map<COutPoint, Coin>& coins, int sighash, std::map<int, bilingual_str>& input_errors) const;
     SigningResult SignMessage(const std::string& message, const PKHash& pkhash, std::string& str_sig) const;

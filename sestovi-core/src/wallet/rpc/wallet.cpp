@@ -57,6 +57,53 @@ static RPCHelpMan checksestovistake()
         }};
 }
 
+static RPCHelpMan startsestovistakecheck()
+{
+    return RPCHelpMan{"startsestovistakecheck",
+        "Start an ephemeral engineering-only staking check for a selected output. Never submits a block.",
+        {
+            {"txid", RPCArg::Type::STR_HEX, RPCArg::Optional::NO, "Wallet transaction ID"},
+            {"vout", RPCArg::Type::NUM, RPCArg::Optional::NO, "Output index"},
+        },
+        RPCResult{RPCResult::Type::STR, "", "Session status"},
+        RPCExamples{HelpExampleCli("startsestovistakecheck", "\"txid\" 0")},
+        [&](const RPCHelpMan&, const JSONRPCRequest& request) -> UniValue {
+            auto wallet = GetWalletForJSONRPCRequest(request);
+            if (!wallet) return UniValue::VNULL;
+            const auto index = request.params[1].getInt<int64_t>();
+            if (index < 0 || index > std::numeric_limits<uint32_t>::max())
+                throw JSONRPCError(RPC_INVALID_PARAMETER, "Output index out of range");
+            return wallet->StartSestoviStakeCheck(COutPoint{
+                Txid::FromUint256(ParseHashV(request.params[0], "txid")),
+                static_cast<uint32_t>(index)});
+        }};
+}
+
+static RPCHelpMan stopsestovistakecheck()
+{
+    return RPCHelpMan{"stopsestovistakecheck", "Stop and revoke the current engineering staking check.",
+        {}, RPCResult{RPCResult::Type::STR, "", "Session status"},
+        RPCExamples{HelpExampleCli("stopsestovistakecheck", "")},
+        [&](const RPCHelpMan&, const JSONRPCRequest& request) -> UniValue {
+            auto wallet = GetWalletForJSONRPCRequest(request);
+            if (!wallet) return UniValue::VNULL;
+            wallet->StopSestoviStakeCheck();
+            return wallet->SestoviStakeCheckStatus();
+        }};
+}
+
+static RPCHelpMan getsestovistakecheck()
+{
+    return RPCHelpMan{"getsestovistakecheck", "Return the current engineering staking check status.",
+        {}, RPCResult{RPCResult::Type::STR, "", "Session status; never a live staking result"},
+        RPCExamples{HelpExampleCli("getsestovistakecheck", "")},
+        [&](const RPCHelpMan&, const JSONRPCRequest& request) -> UniValue {
+            auto wallet = GetWalletForJSONRPCRequest(request);
+            if (!wallet) return UniValue::VNULL;
+            return wallet->SestoviStakeCheckStatus();
+        }};
+}
+
 static RPCHelpMan getwalletinfo()
 {
     return RPCHelpMan{"getwalletinfo",
@@ -952,6 +999,9 @@ std::span<const CRPCCommand> GetWalletRPCCommands()
         {"wallet", &getbalances},
         {"wallet", &getwalletinfo},
         {"wallet", &checksestovistake},
+        {"wallet", &startsestovistakecheck},
+        {"wallet", &stopsestovistakecheck},
+        {"wallet", &getsestovistakecheck},
         {"wallet", &importdescriptors},
         {"wallet", &importprunedfunds},
         {"wallet", &keypoolrefill},

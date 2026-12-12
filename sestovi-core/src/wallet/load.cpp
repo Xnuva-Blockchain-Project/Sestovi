@@ -20,6 +20,7 @@
 #include <univalue.h>
 
 #include <system_error>
+#include <chrono>
 
 using util::Join;
 
@@ -171,6 +172,15 @@ void StartWallets(WalletContext& context)
     }
 
     context.scheduler->scheduleEvery([&context] { MaybeResendWalletTxs(context); }, 1min);
+    // Reuse the existing owned scheduler. No detached threads or persistent
+    // staking enablement. Each check is bounded to one explicitly chosen UTXO.
+    context.scheduler->scheduleEvery([&context] {
+        if (context.chain->shutdownRequested()) return;
+        for (const auto& wallet : GetWallets(context)) {
+            if (context.chain->shutdownRequested()) break;
+            wallet->TickSestoviStakeCheck();
+        }
+    }, std::chrono::seconds{16});
 }
 
 void UnloadWallets(WalletContext& context)
