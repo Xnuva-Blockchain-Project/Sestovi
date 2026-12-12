@@ -5,6 +5,8 @@
 #include <addresstype.h>
 #include <clientversion.h>
 #include <coins.h>
+#include <consensus/sestovi_historical_rewards.h>
+#include <limits>
 #include <streams.h>
 #include <test/util/common.h>
 #include <test/util/poolresourcetester.h>
@@ -596,6 +598,20 @@ BOOST_AUTO_TEST_CASE(sestovi_coinstake_storage_and_undo)
     BOOST_CHECK_THROW(restored.SetStorageCode(Coin::COINSTAKE_FLAG | 1), std::ios_base::failure);
     original.Clear();
     BOOST_CHECK(!original.IsRewardOutput());
+}
+
+BOOST_AUTO_TEST_CASE(sestovi_historical_reward_boundary)
+{
+    using namespace sestovi::monetary;
+    BOOST_CHECK_EQUAL(WorkSubsidy(), 40 * COIN);
+    BOOST_CHECK_EQUAL(StakeSubsidy(1000000, 1000000), 14 * COIN);
+    BOOST_CHECK_EQUAL(StakeSubsidy(1000001, 1000000), 0);
+    BOOST_CHECK(RewardWithinLimit(14 * COIN + 5, 5, 14 * COIN));
+    BOOST_CHECK(!RewardWithinLimit(14 * COIN + 6, 5, 14 * COIN));
+    BOOST_CHECK(RewardWithinLimit(5, 5, 0));
+    BOOST_CHECK(!RewardWithinLimit(6, 5, 0));
+    BOOST_CHECK(RewardWithinLimit(std::numeric_limits<CAmount>::max(), std::numeric_limits<CAmount>::max(), 40 * COIN));
+    BOOST_CHECK(!RewardWithinLimit(0, -1, 0));
 }
 
 const static COutPoint OUTPOINT;

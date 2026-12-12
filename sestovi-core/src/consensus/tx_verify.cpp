@@ -102,8 +102,11 @@ int64_t GetTransactionSigOpCost(const CTransaction& tx, const CCoinsViewCache& i
     return nSigOps;
 }
 
-bool Consensus::CheckTxInputs(const CTransaction& tx, TxValidationState& state, const CCoinsViewCache& inputs, int nSpendHeight, CAmount& txfee)
+bool Consensus::CheckTxInputs(const CTransaction& tx, TxValidationState& state, const CCoinsViewCache& inputs, int nSpendHeight, CAmount& txfee, int reward_maturity, CAmount* stake_reward)
 {
+    if (tx.IsCoinStake() != (stake_reward != nullptr)) {
+        return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-coinstake-context");
+    }
     // are the actual inputs available?
     if (!inputs.HaveInputs(tx)) {
         return state.Invalid(TxValidationResult::TX_MISSING_INPUTS, "bad-txns-inputs-missingorspent",
@@ -116,8 +119,8 @@ bool Consensus::CheckTxInputs(const CTransaction& tx, TxValidationState& state, 
         const Coin& coin = inputs.AccessCoin(prevout);
         assert(!coin.IsSpent());
 
-        // If prev is coinbase, check that it's matured
-        if (coin.IsCoinBase() && nSpendHeight - coin.nHeight < COINBASE_MATURITY) {
+        // Historical Zeus requires both coinbase and coinstake maturity.
+        if (coin.IsRewardOutput() && int64_t{nSpendHeight} - coin.nHeight < reward_maturity) {
             return state.Invalid(TxValidationResult::TX_PREMATURE_SPEND, "bad-txns-premature-spend-of-coinbase",
                 strprintf("tried to spend coinbase at depth %d", nSpendHeight - coin.nHeight));
         }
@@ -134,6 +137,12 @@ bool Consensus::CheckTxInputs(const CTransaction& tx, TxValidationState& state, 
     // * `Chainstate::ConnectBlock`: `CheckTransaction()` is called via `CheckBlock()` before this method.
     const CAmount nValueIn = input_value.Total();
     const CAmount value_out = tx.GetValueOut();
+    if (stake_reward) {
+        // Both totals have been range checked; their signed difference fits CAmount.
+        *stake_reward = value_out - nValueIn;
+        txfee = 0;
+        return true;
+    }
     if (nValueIn < value_out) {
         return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-txns-in-belowout",
             strprintf("value in (%s) < value out (%s)", FormatMoney(nValueIn), FormatMoney(value_out)));

@@ -389,7 +389,7 @@ void Chainstate::MaybeUpdateMempoolForReorg(
                 const Coin& coin{CoinsTip().AccessCoin(txin.prevout)};
                 assert(!coin.IsSpent());
                 const auto mempool_spend_height{m_chain.Tip()->nHeight + 1};
-                if (coin.IsCoinBase() && mempool_spend_height - coin.nHeight < COINBASE_MATURITY) {
+                if (coin.IsRewardOutput() && int64_t{mempool_spend_height} - coin.nHeight < m_chainman.GetConsensus().asveru_stake_maturity) {
                     return true;
                 }
             }
@@ -816,9 +816,11 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
         return false; // state filled in by CheckTransaction
     }
 
-    // Coinbase is only valid in a block, not as a loose transaction
+    // Reward transactions are only valid in their contextual block.
     if (tx.IsCoinBase())
         return state.Invalid(TxValidationResult::TX_CONSENSUS, "coinbase");
+    if (tx.IsCoinStake())
+        return state.Invalid(TxValidationResult::TX_CONSENSUS, "coinstake");
 
     // Rather not work on nonstandard transactions (unless -testnet/-regtest)
     std::string reason;
@@ -906,7 +908,8 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
     }
 
     // The mempool holds txs for the next block, so pass height+1 to CheckTxInputs
-    if (!Consensus::CheckTxInputs(tx, state, m_view, m_active_chainstate.m_chain.Height() + 1, ws.m_base_fees)) {
+    if (!Consensus::CheckTxInputs(tx, state, m_view, m_active_chainstate.m_chain.Height() + 1, ws.m_base_fees,
+                                  m_active_chainstate.m_chainman.GetConsensus().asveru_stake_maturity)) {
         return false; // state filled in by CheckTxInputs
     }
 
@@ -926,7 +929,7 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
     bool fSpendsCoinbase = false;
     for (const CTxIn &txin : tx.vin) {
         const Coin &coin = m_view.AccessCoin(txin.prevout);
-        if (coin.IsCoinBase()) {
+        if (coin.IsRewardOutput()) {
             fSpendsCoinbase = true;
             break;
         }
@@ -2591,6 +2594,7 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
 
     std::vector<int> prevheights;
     CAmount nFees = 0;
+    CAmount actual_stake_reward = 0;
     int nInputs = 0;
     int64_t nSigOpsCost = 0;
     blockundo.vtxundo.reserve(block.vtx.size() - 1);
@@ -2605,19 +2609,22 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
         {
             CAmount txfee = 0;
             TxValidationState tx_state;
-            if (!Consensus::CheckTxInputs(tx, tx_state, view, pindex->nHeight, txfee)) {
+            const bool contextual_stake = block.IsProofOfStake() && i == 1 && tx.IsCoinStake();
+            if (!Consensus::CheckTxInputs(tx, tx_state, view, pindex->nHeight, txfee,
+                                         hybrid_params.asveru_stake_maturity,
+                                         contextual_stake ? &actual_stake_reward : nullptr)) {
                 // Any transaction validation failure in ConnectBlock is a block consensus failure
                 state.Invalid(BlockValidationResult::BLOCK_CONSENSUS,
                               tx_state.GetRejectReason(),
                               tx_state.GetDebugMessage() + " in transaction " + tx.GetHash().ToString());
                 break;
             }
-            nFees += txfee;
-            if (!MoneyRange(nFees)) {
+            if (!MoneyRange(txfee) || txfee > MAX_MONEY - nFees) {
                 state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-txns-accumulated-fee-outofrange",
                               "accumulated fee in the block out of range");
                 break;
             }
+            nFees += txfee;
 
             // Check that transaction is BIP68 final
             // BIP68 lock checks (as opposed to nLockTime checks) must
@@ -2692,51 +2699,22 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
              Ticks<SecondsDouble>(m_chainman.time_connect),
              Ticks<MillisecondsDouble>(m_chainman.time_connect) / m_chainman.num_blocks_total);
 
-    const bool recovery_activation =
-        aurzola::recovery::IsActivation(
-            pindex->nHeight, params.GetConsensus());
-
-    if (recovery_activation && state.IsValid()) {
-        const auto& outputs = block.vtx[0]->vout;
-
-        if (outputs.size() <
-            1 + era_recovery::OUTPUT_COUNT) {
-
-            state.Invalid(
-                BlockValidationResult::BLOCK_CONSENSUS,
-                "bad-era-recovery-count");
-
-        } else {
-            for (std::size_t i = 0;
-                 i < era_recovery::OUTPUT_COUNT; ++i) {
-
-                const auto expected =
-                    aurzola::recovery::ExpectedOutput(i);
-
-                const auto& actual = outputs[i + 1];
-
-                if (actual.nValue != expected.nValue ||
-                    actual.scriptPubKey != expected.scriptPubKey) {
-
-                    state.Invalid(
-                        BlockValidationResult::BLOCK_CONSENSUS,
-                        "bad-era-recovery-output");
-                    break;
-                }
+    // Sestovi does not inherit Europa restitution or discretionary issuance.
+    if (state.IsValid()) {
+        if (aurzola::recovery::IsActivation(pindex->nHeight, hybrid_params)) {
+            state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-foreign-recovery-activation");
+        } else if (block.IsProofOfWork()) {
+            if (!sestovi::monetary::RewardWithinLimit(block.vtx[0]->GetValueOut(), nFees,
+                                                      sestovi::monetary::WorkSubsidy())) {
+                state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-cb-amount");
+            }
+        } else if (pindex->nHeight > hybrid_params.asveru_last_pow_height || protocol_v3) {
+            // Preserve the historical V3/PoW-endpoint reward-check gate.
+            if (!sestovi::monetary::RewardWithinLimit(actual_stake_reward, nFees,
+                    sestovi::monetary::StakeSubsidy(pindex->nHeight, hybrid_params.asveru_last_pow_height))) {
+                state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-cs-amount");
             }
         }
-    }
-
-    CAmount blockReward =
-        nFees + GetBlockSubsidy(
-            pindex->nHeight, params.GetConsensus());
-
-    if (recovery_activation) {
-        blockReward += era_recovery::TOTAL_VALUE;
-    }
-    if (block.vtx[0]->GetValueOut() > blockReward && state.IsValid()) {
-        state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-cb-amount",
-                      strprintf("coinbase pays too much (actual=%d vs limit=%d)", block.vtx[0]->GetValueOut(), blockReward));
     }
     if (control) {
         auto parallel_result = control->Complete();
@@ -3441,7 +3419,7 @@ bool Chainstate::ActivateBestChainStep(BlockValidationState& state, CBlockIndex*
         // any disconnected transactions back to the mempool.
         MaybeUpdateMempoolForReorg(disconnectpool, true);
     }
-    if (m_mempool) m_mempool->check(this->CoinsTip(), this->m_chain.Height() + 1);
+    if (m_mempool) m_mempool->check(this->CoinsTip(), this->m_chain.Height() + 1, m_chainman.GetConsensus().asveru_stake_maturity);
 
     CheckForkWarningConditions();
 
@@ -4939,7 +4917,8 @@ MempoolAcceptResult ChainstateManager::ProcessTransaction(const CTransactionRef&
         return MempoolAcceptResult::Failure(state);
     }
     auto result = AcceptToMemoryPool(active_chainstate, tx, GetTime(), /*bypass_limits=*/ false, test_accept);
-    active_chainstate.GetMempool()->check(active_chainstate.CoinsTip(), active_chainstate.m_chain.Height() + 1);
+    active_chainstate.GetMempool()->check(active_chainstate.CoinsTip(), active_chainstate.m_chain.Height() + 1,
+                                         active_chainstate.m_chainman.GetConsensus().asveru_stake_maturity);
     return result;
 }
 
