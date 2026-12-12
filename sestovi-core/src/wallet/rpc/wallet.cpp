@@ -92,9 +92,24 @@ static RPCHelpMan startsestoviautostakecheck()
         }};
 }
 
+static RPCHelpMan startsestovistaking()
+{
+    return RPCHelpMan{"startsestovistaking",
+        "Explicitly request automatic native staking submission for this wallet. "
+        "Subject to canonical chain, production policy and peer readiness gates. "
+        "Never persists across restart; stop with stopsestovistakecheck.",
+        {}, RPCResult{RPCResult::Type::STR, "", "Session status"},
+        RPCExamples{HelpExampleCli("startsestovistaking", "")},
+        [&](const RPCHelpMan&, const JSONRPCRequest& request) -> UniValue {
+            auto wallet = GetWalletForJSONRPCRequest(request);
+            if (!wallet) return UniValue::VNULL;
+            return wallet->StartSestoviAutoStakeCheck(true);
+        }};
+}
+
 static RPCHelpMan stopsestovistakecheck()
 {
-    return RPCHelpMan{"stopsestovistakecheck", "Stop and revoke the current engineering staking check.",
+    return RPCHelpMan{"stopsestovistakecheck", "Stop and revoke the current staking session (dry run or submission).",
         {}, RPCResult{RPCResult::Type::STR, "", "Session status"},
         RPCExamples{HelpExampleCli("stopsestovistakecheck", "")},
         [&](const RPCHelpMan&, const JSONRPCRequest& request) -> UniValue {
@@ -107,8 +122,8 @@ static RPCHelpMan stopsestovistakecheck()
 
 static RPCHelpMan getsestovistakecheck()
 {
-    return RPCHelpMan{"getsestovistakecheck", "Return the current engineering staking check status.",
-        {}, RPCResult{RPCResult::Type::STR, "", "Session status; never a live staking result"},
+    return RPCHelpMan{"getsestovistakecheck", "Return the current staking session status.",
+        {}, RPCResult{RPCResult::Type::STR, "", "Session status; accepted-active-chain indicates actual active-chain admission"},
         RPCExamples{HelpExampleCli("getsestovistakecheck", "")},
         [&](const RPCHelpMan&, const JSONRPCRequest& request) -> UniValue {
             auto wallet = GetWalletForJSONRPCRequest(request);
@@ -1014,6 +1029,7 @@ std::span<const CRPCCommand> GetWalletRPCCommands()
         {"wallet", &checksestovistake},
         {"wallet", &startsestovistakecheck},
         {"wallet", &startsestoviautostakecheck},
+        {"wallet", &startsestovistaking},
         {"wallet", &stopsestovistakecheck},
         {"wallet", &getsestovistakecheck},
         {"wallet", &importdescriptors},

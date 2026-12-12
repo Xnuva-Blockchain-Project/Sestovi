@@ -314,6 +314,7 @@ private:
     std::optional<COutPoint> m_sestovi_stake_kernel GUARDED_BY(cs_wallet);
     std::optional<COutPoint> m_sestovi_stake_cursor GUARDED_BY(cs_wallet);
     bool m_sestovi_stake_auto GUARDED_BY(cs_wallet){false};
+    bool m_sestovi_stake_submit GUARDED_BY(cs_wallet){false};
     std::optional<COutPoint> SelectSestoviStakeKernel() const EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
     std::shared_ptr<std::atomic_bool> m_sestovi_stake_epoch GUARDED_BY(cs_wallet);
     std::string m_sestovi_stake_status GUARDED_BY(cs_wallet){"stopped"};
@@ -667,11 +668,11 @@ public:
 
     /** Fetch the inputs and sign with SIGHASH_ALL. */
     bool SignTransaction(CMutableTransaction& tx) const EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
-    // Explicit one-output engineering check; never broadcasts or exports keys.
+    // Default is an engineering dry run; submission requires an opted-in epoch.
     std::string CheckLocalSestoviStake(const COutPoint& kernel,
-        const std::shared_ptr<std::atomic_bool>& epoch = {}) const;
+        const std::shared_ptr<std::atomic_bool>& epoch = {}, bool submit = false) const;
     std::string StartSestoviStakeCheck(const COutPoint& kernel);
-    std::string StartSestoviAutoStakeCheck();
+    std::string StartSestoviAutoStakeCheck(bool submit = false);
     void StopSestoviStakeCheck(bool unloading = false);
     std::string SestoviStakeCheckStatus() const;
     void TickSestoviStakeCheck();

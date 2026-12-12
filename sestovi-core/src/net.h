@@ -1358,6 +1358,16 @@ public:
     bool AddConnection(const std::string& address, ConnectionType conn_type, bool use_v2transport) EXCLUSIVE_LOCKS_REQUIRED(!m_unused_i2p_sessions_mutex);
 
     size_t GetNodeCount(ConnectionDirection) const;
+    // Fail closed on contention; never wait for a networking lock under cs_main.
+    bool TryHasFullyConnectedPeer() const
+    {
+        TRY_LOCK(m_nodes_mutex, lock);
+        if (!lock || !GetNetworkActive()) return false;
+        for (const auto* peer : m_nodes) {
+            if (NodeFullyConnected(peer)) return true;
+        }
+        return false;
+    }
     std::map<CNetAddr, LocalServiceInfo> getNetLocalAddresses() const;
     uint32_t GetMappedAS(const CNetAddr& addr) const;
     void GetNodeStats(std::vector<CNodeStats>& vstats) const;

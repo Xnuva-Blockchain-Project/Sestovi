@@ -2160,6 +2160,7 @@ void CWallet::StopSestoviStakeLocked(std::string status)
     m_sestovi_stake_kernel.reset();
     m_sestovi_stake_cursor.reset();
     m_sestovi_stake_auto = false;
+    m_sestovi_stake_submit = false;
     m_sestovi_stake_status = std::move(status);
 }
 
@@ -2189,7 +2190,7 @@ std::string CWallet::StartSestoviStakeCheck(const COutPoint& kernel)
     return m_sestovi_stake_status;
 }
 
-std::string CWallet::StartSestoviAutoStakeCheck()
+std::string CWallet::StartSestoviAutoStakeCheck(bool submit)
 {
     LOCK(cs_wallet);
     if (m_sestovi_stake_unloading || !HaveChain() || IsLocked() ||
@@ -2198,8 +2199,9 @@ std::string CWallet::StartSestoviAutoStakeCheck()
         !IsWalletFlagSet(WALLET_FLAG_DESCRIPTORS)) return "wallet-ineligible";
     StopSestoviStakeLocked("replaced");
     m_sestovi_stake_auto = true;
+    m_sestovi_stake_submit = submit;
     m_sestovi_stake_epoch = std::make_shared<std::atomic_bool>(true);
-    m_sestovi_stake_status = "checking-not-submitting";
+    m_sestovi_stake_status = submit ? "submission-requested" : "checking-not-submitting";
     return m_sestovi_stake_status;
 }
 
@@ -2238,6 +2240,7 @@ void CWallet::TickSestoviStakeCheck()
 {
     std::optional<COutPoint> kernel;
     std::shared_ptr<std::atomic_bool> epoch;
+    bool submit = false;
     {
         LOCK(cs_wallet);
         if (!m_sestovi_stake_epoch) return;
@@ -2261,6 +2264,7 @@ void CWallet::TickSestoviStakeCheck()
             kernel = m_sestovi_stake_kernel;
         }
         epoch = m_sestovi_stake_epoch;
+        submit = m_sestovi_stake_submit;
     }
     // Never hold cs_wallet while entering chain validation. The shared epoch
     // is revoked by stop, wallet lock, unload or a replacement session.
@@ -2271,7 +2275,7 @@ void CWallet::TickSestoviStakeCheck()
     }
     std::string result;
     try {
-        result = CheckLocalSestoviStake(*kernel, epoch);
+        result = CheckLocalSestoviStake(*kernel, epoch, submit);
     } catch (const std::exception& e) {
         WalletLogPrintf("Sestovi staking check failed: %s\n", e.what());
         result = "check-error";
@@ -2282,7 +2286,8 @@ void CWallet::TickSestoviStakeCheck()
         result == "reward-script-not-owned" || result == "unsupported-script" ||
         result == "public-key-unavailable";
     if ((!m_sestovi_stake_auto && output_error) ||
-        result == "unsupported" || result == "wrong-genesis" || result == "check-error") {
+        result == "unsupported" || result == "wrong-genesis" || result == "check-error" ||
+        result == "canonical-policy-closed") {
         StopSestoviStakeLocked(result);
     } else {
         m_sestovi_stake_status = std::move(result);
@@ -2290,8 +2295,9 @@ void CWallet::TickSestoviStakeCheck()
 }
 
 std::string CWallet::CheckLocalSestoviStake(const COutPoint& kernel,
-    const std::shared_ptr<std::atomic_bool>& epoch) const
+    const std::shared_ptr<std::atomic_bool>& epoch, bool submit) const
 {
+    if (submit && (!epoch || !epoch->load())) return "cancelled";
     // The outer wallet lock is released before invoking the chain interface.
     // Node callbacks use TRY_LOCK to preserve the chain->wallet lock boundary.
     CPubKey pubkey;
@@ -2326,6 +2332,14 @@ std::string CWallet::CheckLocalSestoviStake(const COutPoint& kernel,
         if (!pubkey.IsFullyValid() || !IsMine(GetScriptForRawPubKey(pubkey)))
             return "reward-script-not-owned";
     }
+    interfaces::Chain::SestoviAdmissionGuard admission;
+    if (submit) {
+        admission = [&](const uint256& parent) {
+            TRY_LOCK(cs_wallet, lock);
+            return lock && m_sestovi_stake_epoch == epoch && m_sestovi_stake_submit &&
+                eligible(&parent) && IsMine(GetScriptForRawPubKey(pubkey));
+        };
+    }
     return chain().checkLocalSestoviStake(kernel, pubkey,
         [&](CMutableTransaction& tx, const Coin& coin, const uint256& parent) {
             TRY_LOCK(cs_wallet, lock);
@@ -2351,7 +2365,7 @@ std::string CWallet::CheckLocalSestoviStake(const COutPoint& kernel,
                     key.GetPubKey() == pubkey) return key.Sign(digest, sig);
             }
             return false;
-        });
+        }, admission);
 }
 
 bool CWallet::SignTransaction(CMutableTransaction& tx) const

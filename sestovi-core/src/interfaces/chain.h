@@ -294,12 +294,14 @@ public:
     //! Check if shutdown requested.
     virtual bool shutdownRequested() = 0;
 
-    // In-process, synchronous engineering check. No IPC or network submission.
+    // In-process synchronous staking operation. Empty admission guard is dry-run only.
     // Signers may be called with cs_main held; they must never wait for a wallet lock.
     using SestoviInputSigner = std::function<bool(CMutableTransaction&, const Coin&, const uint256&)>;
     using SestoviBlockSigner = std::function<bool(const uint256&, const uint256&, std::vector<unsigned char>&)>;
+    using SestoviAdmissionGuard = std::function<bool(const uint256&)>;
     virtual std::string checkLocalSestoviStake(const COutPoint&, const CPubKey&,
-        const SestoviInputSigner&, const SestoviBlockSigner&) { return "unsupported"; }
+        const SestoviInputSigner&, const SestoviBlockSigner&,
+        const SestoviAdmissionGuard& = {}) { return "unsupported"; }
 
     //! Send init message.
     virtual void initMessage(const std::string& message) = 0;

@@ -19,7 +19,7 @@ std::optional<CBlock> BuildSignedStakeCandidate(
     const InputSigner& sign_input, const BlockSigner& sign_block)
     EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
 // Future local admission entry point; never called by validation-only controls.
-// Both callbacks must be nonblocking, lock-free readiness snapshots safe under
+// Both callbacks must be nonblocking readiness checks safe under
 // cs_main. Session checks wallet authorization and cancellation; peer_ready
 // checks current peer availability, not a stale bool captured at construction.
 // Chainstate admission independently checks current parent and full validity.
