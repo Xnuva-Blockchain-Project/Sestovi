@@ -20,6 +20,7 @@
 
 #include <cassert>
 #include <cstdint>
+#include <ios>
 
 #include <functional>
 #include <unordered_map>
@@ -28,7 +29,7 @@
  * A UTXO entry.
  *
  * Serialized format:
- * - VARINT((coinbase ? 1 : 0) | (height << 1))
+ * - VARINT((coinbase ? 1 : 0) | (height << 1) | (coinstake ? 1ULL << 32 : 0))
  * - the non-spent CTxOut (via TxOutCompression)
  */
 class Coin
@@ -43,6 +44,25 @@ public:
     //! at which height this containing transaction was included in the active block chain
     uint32_t nHeight : 31;
 
+    // Historical Zeus coinstake origin. Persist independently of coinbase.
+    bool fCoinStake{false};
+    static constexpr uint64_t COINSTAKE_FLAG = uint64_t{1} << 32;
+
+    bool IsCoinStake() const { return fCoinStake; }
+    bool IsRewardOutput() const { return IsCoinBase() || IsCoinStake(); }
+
+    uint64_t StorageCode() const {
+        if (fCoinBase && fCoinStake) throw std::ios_base::failure("invalid coin reward origin");
+        return uint64_t{nHeight} * 2 + fCoinBase + (fCoinStake ? COINSTAKE_FLAG : 0);
+    }
+    void SetStorageCode(uint64_t code) {
+        if (code >= COINSTAKE_FLAG * 2 || ((code & COINSTAKE_FLAG) && (code & 1)))
+            throw std::ios_base::failure("invalid Sestovi coin metadata");
+        nHeight = static_cast<uint32_t>(code) >> 1;
+        fCoinBase = code & 1;
+        fCoinStake = (code & COINSTAKE_FLAG) != 0;
+    }
+
     //! construct a Coin from a CTxOut and height/coinbase information.
     Coin(CTxOut&& outIn, int nHeightIn, bool fCoinBaseIn) : out(std::move(outIn)), fCoinBase(fCoinBaseIn), nHeight(nHeightIn) {}
     Coin(const CTxOut& outIn, int nHeightIn, bool fCoinBaseIn) : out(outIn), fCoinBase(fCoinBaseIn),nHeight(nHeightIn) {}
@@ -50,6 +70,7 @@ public:
     void Clear() {
         out.SetNull();
         fCoinBase = false;
+        fCoinStake = false;
         nHeight = 0;
     }
 
@@ -63,17 +84,16 @@ public:
     template<typename Stream>
     void Serialize(Stream &s) const {
         assert(!IsSpent());
-        uint32_t code = nHeight * uint32_t{2} + fCoinBase;
+        const uint64_t code = StorageCode();
         ::Serialize(s, VARINT(code));
         ::Serialize(s, Using<TxOutCompression>(out));
     }
 
     template<typename Stream>
     void Unserialize(Stream &s) {
-        uint32_t code = 0;
+        uint64_t code = 0;
         ::Unserialize(s, VARINT(code));
-        nHeight = code >> 1;
-        fCoinBase = code & 1;
+        SetStorageCode(code);
         ::Unserialize(s, Using<TxOutCompression>(out));
     }
 

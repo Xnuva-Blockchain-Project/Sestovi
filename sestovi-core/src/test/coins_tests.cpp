@@ -35,6 +35,7 @@ bool operator==(const Coin &a, const Coin &b) {
     // Empty Coin objects are always equal.
     if (a.IsSpent() && b.IsSpent()) return true;
     return a.fCoinBase == b.fCoinBase &&
+           a.fCoinStake == b.fCoinStake &&
            a.nHeight == b.nHeight &&
            a.out == b.out;
 }
@@ -565,6 +566,36 @@ BOOST_AUTO_TEST_CASE(ccoins_serialization)
         BOOST_CHECK_MESSAGE(false, "We should have thrown");
     } catch (const std::ios_base::failure&) {
     }
+}
+
+BOOST_AUTO_TEST_CASE(sestovi_coinstake_storage_and_undo)
+{
+    Coin original{CTxOut{14 * COIN, CScript{}}, 1000000, false};
+    original.fCoinStake = true;
+    BOOST_CHECK(original.IsRewardOutput());
+    DataStream encoded{};
+    encoded << original;
+    Coin decoded;
+    encoded >> decoded;
+    BOOST_CHECK(decoded == original);
+    BOOST_CHECK(decoded.IsCoinStake());
+    DataStream undo_stream{};
+    TxInUndoFormatter formatter;
+    formatter.Ser(undo_stream, original);
+    Coin restored;
+    formatter.Unser(undo_stream, restored);
+    BOOST_CHECK(restored == original);
+    BOOST_CHECK(restored.IsCoinStake());
+    Coin legacy{CTxOut{40 * COIN, CScript{}}, 123, true};
+    DataStream legacy_stream{};
+    legacy_stream << legacy;
+    legacy_stream >> restored;
+    BOOST_CHECK(restored == legacy);
+    BOOST_CHECK(!restored.IsCoinStake());
+    BOOST_CHECK_THROW(restored.SetStorageCode(Coin::COINSTAKE_FLAG * 2), std::ios_base::failure);
+    BOOST_CHECK_THROW(restored.SetStorageCode(Coin::COINSTAKE_FLAG | 1), std::ios_base::failure);
+    original.Clear();
+    BOOST_CHECK(!original.IsRewardOutput());
 }
 
 const static COutPoint OUTPOINT;
