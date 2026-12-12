@@ -312,6 +312,9 @@ private:
     CKeyingMaterial vMasterKey GUARDED_BY(cs_wallet);
     // Ephemeral opt-in staking qualification session. Never restored on restart.
     std::optional<COutPoint> m_sestovi_stake_kernel GUARDED_BY(cs_wallet);
+    std::optional<COutPoint> m_sestovi_stake_cursor GUARDED_BY(cs_wallet);
+    bool m_sestovi_stake_auto GUARDED_BY(cs_wallet){false};
+    std::optional<COutPoint> SelectSestoviStakeKernel() const EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
     std::shared_ptr<std::atomic_bool> m_sestovi_stake_epoch GUARDED_BY(cs_wallet);
     std::string m_sestovi_stake_status GUARDED_BY(cs_wallet){"stopped"};
     bool m_sestovi_stake_unloading GUARDED_BY(cs_wallet){false};
@@ -668,6 +671,7 @@ public:
     std::string CheckLocalSestoviStake(const COutPoint& kernel,
         const std::shared_ptr<std::atomic_bool>& epoch = {}) const;
     std::string StartSestoviStakeCheck(const COutPoint& kernel);
+    std::string StartSestoviAutoStakeCheck();
     void StopSestoviStakeCheck(bool unloading = false);
     std::string SestoviStakeCheckStatus() const;
     void TickSestoviStakeCheck();

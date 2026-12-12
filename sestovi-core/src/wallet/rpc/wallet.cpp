@@ -79,6 +79,19 @@ static RPCHelpMan startsestovistakecheck()
         }};
 }
 
+static RPCHelpMan startsestoviautostakecheck()
+{
+    return RPCHelpMan{"startsestoviautostakecheck",
+        "Start ephemeral automatic wallet-output selection and staking validation checks. Never submits a block.",
+        {}, RPCResult{RPCResult::Type::STR, "", "Session status"},
+        RPCExamples{HelpExampleCli("startsestoviautostakecheck", "")},
+        [&](const RPCHelpMan&, const JSONRPCRequest& request) -> UniValue {
+            auto wallet = GetWalletForJSONRPCRequest(request);
+            if (!wallet) return UniValue::VNULL;
+            return wallet->StartSestoviAutoStakeCheck();
+        }};
+}
+
 static RPCHelpMan stopsestovistakecheck()
 {
     return RPCHelpMan{"stopsestovistakecheck", "Stop and revoke the current engineering staking check.",
@@ -1000,6 +1013,7 @@ std::span<const CRPCCommand> GetWalletRPCCommands()
         {"wallet", &getwalletinfo},
         {"wallet", &checksestovistake},
         {"wallet", &startsestovistakecheck},
+        {"wallet", &startsestoviautostakecheck},
         {"wallet", &stopsestovistakecheck},
         {"wallet", &getsestovistakecheck},
         {"wallet", &importdescriptors},

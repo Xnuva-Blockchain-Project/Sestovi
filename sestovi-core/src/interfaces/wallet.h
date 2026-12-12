@@ -81,6 +81,10 @@ public:
 
     //! Return whether wallet is locked.
     virtual bool isLocked() = 0;
+    // Local Sestovi engineering controls. Remote/default implementations fail closed.
+    virtual std::string startSestoviAutoStakeCheck() { return "unsupported"; }
+    virtual void stopSestoviStakeCheck() {}
+    virtual std::string sestoviStakeCheckStatus() { return "unsupported"; }
 
     //! Change wallet passphrase.
     virtual bool changeWalletPassphrase(const SecureString& old_wallet_passphrase,

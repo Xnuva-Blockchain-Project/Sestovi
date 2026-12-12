@@ -2158,6 +2158,8 @@ void CWallet::StopSestoviStakeLocked(std::string status)
     if (m_sestovi_stake_epoch) m_sestovi_stake_epoch->store(false);
     m_sestovi_stake_epoch.reset();
     m_sestovi_stake_kernel.reset();
+    m_sestovi_stake_cursor.reset();
+    m_sestovi_stake_auto = false;
     m_sestovi_stake_status = std::move(status);
 }
 
@@ -2187,6 +2189,45 @@ std::string CWallet::StartSestoviStakeCheck(const COutPoint& kernel)
     return m_sestovi_stake_status;
 }
 
+std::string CWallet::StartSestoviAutoStakeCheck()
+{
+    LOCK(cs_wallet);
+    if (m_sestovi_stake_unloading || !HaveChain() || IsLocked() ||
+        IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS) ||
+        IsWalletFlagSet(WALLET_FLAG_EXTERNAL_SIGNER) ||
+        !IsWalletFlagSet(WALLET_FLAG_DESCRIPTORS)) return "wallet-ineligible";
+    StopSestoviStakeLocked("replaced");
+    m_sestovi_stake_auto = true;
+    m_sestovi_stake_epoch = std::make_shared<std::atomic_bool>(true);
+    m_sestovi_stake_status = "checking-not-submitting";
+    return m_sestovi_stake_status;
+}
+
+std::optional<COutPoint> CWallet::SelectSestoviStakeKernel() const
+{
+    AssertLockHeld(cs_wallet);
+    // Stable round-robin ordering across wallet-owned outputs. One candidate
+    // attempt per tick; never expose keys or sign while enumerating outputs.
+    std::optional<COutPoint> first, next;
+    const int maturity = Params().GetConsensus().asveru_stake_maturity;
+    for (const auto& item : GetTXOs()) {
+        const COutPoint& outpoint = item.first;
+        const auto* wtx = GetWalletTx(outpoint.hash);
+        if (!wtx || !wtx->isConfirmed() || outpoint.n >= wtx->tx->vout.size() ||
+            GetTxDepthInMainChain(*wtx) < maturity || IsTxImmatureCoinBase(*wtx) ||
+            IsLockedCoin(outpoint) || IsSpent(outpoint)) continue;
+        const auto& output = wtx->tx->vout[outpoint.n];
+        if (output.nValue <= 0 || !IsMine(output)) continue;
+        std::vector<std::vector<unsigned char>> solutions;
+        const auto type = Solver(output.scriptPubKey, solutions);
+        if (type != TxoutType::PUBKEY && type != TxoutType::PUBKEYHASH) continue;
+        if (!first || outpoint < *first) first = outpoint;
+        if ((!m_sestovi_stake_cursor || *m_sestovi_stake_cursor < outpoint) &&
+            (!next || outpoint < *next)) next = outpoint;
+    }
+    return next ? next : first;
+}
+
 std::string CWallet::SestoviStakeCheckStatus() const
 {
     LOCK(cs_wallet);
@@ -2199,19 +2240,33 @@ void CWallet::TickSestoviStakeCheck()
     std::shared_ptr<std::atomic_bool> epoch;
     {
         LOCK(cs_wallet);
-        if (!m_sestovi_stake_kernel || !m_sestovi_stake_epoch) return;
-        if (m_sestovi_stake_unloading || IsLocked() ||
-            IsSpent(*m_sestovi_stake_kernel) || IsLockedCoin(*m_sestovi_stake_kernel)) {
-            StopSestoviStakeLocked("wallet-output-unavailable");
+        if (!m_sestovi_stake_epoch) return;
+        if (m_sestovi_stake_unloading || IsLocked()) {
+            StopSestoviStakeLocked("wallet-unavailable");
             return;
         }
-        kernel = m_sestovi_stake_kernel;
+        if (m_sestovi_stake_auto) {
+            kernel = SelectSestoviStakeKernel();
+            if (!kernel) {
+                m_sestovi_stake_status = "waiting-for-eligible-output";
+                return;
+            }
+            m_sestovi_stake_cursor = kernel;
+        } else {
+            if (!m_sestovi_stake_kernel || IsSpent(*m_sestovi_stake_kernel) ||
+                IsLockedCoin(*m_sestovi_stake_kernel)) {
+                StopSestoviStakeLocked("wallet-output-unavailable");
+                return;
+            }
+            kernel = m_sestovi_stake_kernel;
+        }
         epoch = m_sestovi_stake_epoch;
     }
     // Never hold cs_wallet while entering chain validation. The shared epoch
     // is revoked by stop, wallet lock, unload or a replacement session.
     if (chain().shutdownRequested()) {
-        StopSestoviStakeCheck();
+        LOCK(cs_wallet);
+        if (m_sestovi_stake_epoch == epoch) StopSestoviStakeLocked("shutdown");
         return;
     }
     std::string result;
@@ -2223,8 +2278,10 @@ void CWallet::TickSestoviStakeCheck()
     }
     LOCK(cs_wallet);
     if (m_sestovi_stake_epoch != epoch || !epoch->load()) return;
-    if (result == "wallet-output-ineligible" || result == "reward-script-not-owned" ||
-        result == "unsupported-script" || result == "public-key-unavailable" ||
+    const bool output_error = result == "wallet-output-ineligible" ||
+        result == "reward-script-not-owned" || result == "unsupported-script" ||
+        result == "public-key-unavailable";
+    if ((!m_sestovi_stake_auto && output_error) ||
         result == "unsupported" || result == "wrong-genesis" || result == "check-error") {
         StopSestoviStakeLocked(result);
     } else {
