@@ -33,7 +33,9 @@ SplashScreen::SplashScreen(const NetworkStyle* networkStyle)
 {
     const qreal dpr = qApp->devicePixelRatio();
 
-    const QSize logicalSize(960, 540);
+    const QSize artworkSize(960, 540);
+    // Leave a separate status band so the approved artwork remains unobscured.
+    const QSize logicalSize(artworkSize.width(), artworkSize.height() + 100);
 
     const QSize pixelSize(
         qRound(logicalSize.width() * dpr),
@@ -57,23 +59,12 @@ SplashScreen::SplashScreen(const NetworkStyle* networkStyle)
     painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
 
     // Coordinates are logical pixels, not device pixels.
-    const QRect canvas(QPoint(0, 0), logicalSize);
+    const QRect canvas(QPoint(0, 0), artworkSize);
 
-    const QPixmap artwork(":/icons/aurzola_splash");
+    const QPixmap artwork(":/icons/sestovi_splash");
 
     if (!artwork.isNull()) {
-        const QPixmap scaled = artwork.scaled(
-            pixelSize,
-            Qt::KeepAspectRatioByExpanding,
-            Qt::SmoothTransformation);
-
-        const QRect crop(
-            (scaled.width() - pixelSize.width()) / 2,
-            (scaled.height() - pixelSize.height()) / 2,
-            pixelSize.width(),
-            pixelSize.height());
-
-        painter.drawPixmap(canvas, scaled, crop);
+        painter.drawPixmap(canvas, artwork, artwork.rect());
     } else {
         // Readable fallback if artwork is unavailable.
         QFont titleFont = QApplication::font();
@@ -99,8 +90,8 @@ SplashScreen::SplashScreen(const NetworkStyle* networkStyle)
             QStringLiteral("XNUVA Blockchain Project"));
     }
 
-    // Bottom-left panel, consistent across the wallet family.
-    const QRect statusPanel(18, 418, 410, 116);
+    // Display startup information below the artwork, never over its lettering.
+    const QRect statusPanel(0, artworkSize.height(), logicalSize.width(), 100);
 
     painter.fillRect(
         statusPanel,
@@ -114,7 +105,7 @@ SplashScreen::SplashScreen(const NetworkStyle* networkStyle)
     painter.setPen(Qt::white);
 
     painter.drawText(
-        QRect(30, 424, 386, 23),
+        QRect(24, 547, 600, 23),
         Qt::AlignLeft | Qt::AlignVCenter,
         QStringLiteral("Version ") + versionText);
 
@@ -130,13 +121,14 @@ SplashScreen::SplashScreen(const NetworkStyle* networkStyle)
             : networkText;
 
     painter.drawText(
-        QRect(30, 449, 386, 20),
-        Qt::AlignLeft | Qt::AlignVCenter,
+        QRect(636, 547, 300, 23),
+        Qt::AlignRight | Qt::AlignVCenter,
         displayedNetwork);
 
     painter.end();
 
     setWindowTitle(titleText + " " + networkText);
+    setWindowIcon(networkStyle->getAppIcon());
 
     setFixedSize(logicalSize);
 
@@ -253,7 +245,7 @@ void SplashScreen::paintEvent(QPaintEvent *event)
     painter.setPen(QColor(235, 245, 255));
 
     painter.drawText(
-        QRect(30, 472, 386, 56),
+        QRect(24, 575, 912, 60),
         Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap,
         curMessage);
 }

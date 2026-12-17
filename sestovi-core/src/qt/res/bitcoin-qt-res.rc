@@ -1,7 +1,7 @@
-IDI_ICON1 ICON DISCARDABLE "icons/aurzola.ico"
-IDI_ICON2 ICON DISCARDABLE "icons/aurzola_testnet.ico"
-IDI_ICON3 ICON DISCARDABLE "icons/aurzola_signet.ico"
-IDI_ICON4 ICON DISCARDABLE "icons/aurzola_testnet.ico" // testnet4
+IDI_ICON1 ICON DISCARDABLE "icons/sestovi.ico"
+IDI_ICON2 ICON DISCARDABLE "icons/sestovi_testnet.ico"
+IDI_ICON3 ICON DISCARDABLE "icons/sestovi_signet.ico"
+IDI_ICON4 ICON DISCARDABLE "icons/sestovi_testnet.ico" // testnet4
 
 #include <windows.h>             // needed for VERSIONINFO
 #include "../../clientversion.h" // holds the needed client version information
@@ -24,10 +24,10 @@ BEGIN
             VALUE "CompanyName",        CLIENT_NAME " project"
             VALUE "FileDescription",    CLIENT_NAME " (GUI node for Sestovi)"
             VALUE "FileVersion",        VER_FILEVERSION_STR
-            VALUE "InternalName",       "aurzola-qt"
+            VALUE "InternalName",       "sestovi-qt"
             VALUE "LegalCopyright",     COPYRIGHT_STR
             VALUE "LegalTrademarks1",   "Distributed under the MIT software license, see the accompanying file COPYING or http://www.opensource.org/licenses/mit-license.php."
-            VALUE "OriginalFilename",   "aurzola-qt.exe"
+            VALUE "OriginalFilename",   "sestovi-qt.exe"
             VALUE "ProductName",        CLIENT_NAME
             VALUE "ProductVersion",     VER_PRODUCTVERSION_STR
         END

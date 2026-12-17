@@ -666,7 +666,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND BUILD_GUI)
   install(FILES "${PROJECT_BINARY_DIR}/${XNUVA_ID_project_id}.desktop"
     DESTINATION ${CMAKE_INSTALL_DATADIR}/applications COMPONENT bitcoin-qt)
   # Size-independent freedesktop fallback; verify icon display during packaging tests.
-  install(FILES src/qt/res/icons/aurzola-app.png
+  install(FILES src/qt/res/icons/sestovi-app.png
     DESTINATION ${CMAKE_INSTALL_DATADIR}/pixmaps RENAME sestovi.png COMPONENT bitcoin-qt)
 endif()
 
