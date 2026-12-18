@@ -3386,6 +3386,9 @@ void Discover()
 
 void CConnman::SetNetworkActive(bool active)
 {
+#if SESTOVI_LOCAL_QUALIFICATION_ONLY
+    active = false;
+#endif
     LogInfo("%s: %s\n", __func__, active);
 
     if (fNetworkActive == active) {
@@ -3493,6 +3496,12 @@ bool CConnman::Start(CScheduler& scheduler, const Options& connOptions)
 {
     AssertLockNotHeld(m_total_bytes_sent_mutex);
     Init(connOptions);
+#if SESTOVI_LOCAL_QUALIFICATION_ONLY
+    // The operator must additionally use an OS-level network namespace.
+    SetNetworkActive(false);
+    LogInfo("Sestovi local qualification: P2P startup suppressed\n");
+    return true;
+#endif
 
     if (fListen && !InitBinds(connOptions)) {
         if (m_client_interface) {

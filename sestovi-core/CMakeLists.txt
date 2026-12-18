@@ -1,9 +1,15 @@
-# Default build/release interlock remains active.
+# Default build/release interlock remains active. Local qualification is never a production profile.
 option(SESTOVI_ENGINEERING_COMPILE_ONLY "Compile staged Sestovi code with node startup prohibited" OFF)
-if(NOT SESTOVI_ENGINEERING_COMPILE_ONLY)
-  message(FATAL_ERROR "SEST-P11A source staging only: identity consumers, module pins, monetary rules and production preflight require integration review")
+option(SESTOVI_LOCAL_QUALIFICATION_ONLY "Disposable offline mainnet wallet and isolated regtest qualification only" OFF)
+if(SESTOVI_ENGINEERING_COMPILE_ONLY AND SESTOVI_LOCAL_QUALIFICATION_ONLY)
+  message(FATAL_ERROR "Sestovi engineering profiles are mutually exclusive")
+elseif(SESTOVI_ENGINEERING_COMPILE_ONLY)
+  message(WARNING "Sestovi engineering compile only: node startup prohibited; not a distribution build")
+elseif(SESTOVI_LOCAL_QUALIFICATION_ONLY)
+  message(WARNING "Sestovi local wallet/regtest qualification only: P2P prohibited; not a distribution build")
+else()
+  message(FATAL_ERROR "Sestovi production profile is prohibited pending integration review")
 endif()
-message(WARNING "Sestovi engineering compile only: node startup prohibited; not a distribution build")
 # Copyright (c) 2023-present The Bitcoin Core developers
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or https://opensource.org/license/mit/.

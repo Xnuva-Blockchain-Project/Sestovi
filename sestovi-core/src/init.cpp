@@ -910,10 +910,61 @@ bool AppInitBasicSetup(const ArgsManager& args, std::atomic<int>& exit_status)
     return true;
 }
 
+#if SESTOVI_LOCAL_QUALIFICATION_ONLY
+static bool CheckSestoviLocalQualificationOptions(const ArgsManager& args)
+{
+    const auto chain = Params().GetChainType();
+    if ((chain != ChainType::MAIN && chain != ChainType::REGTEST) ||
+        !args.IsArgSet("-datadir") || !args.GetPathArg("-datadir").is_absolute() ||
+        !fs::is_regular_file(args.GetDataDirNet() / "SESTOVI_LOCAL_QUALIFICATION_ONLY")) {
+        return InitError(Untranslated("Sestovi local qualification requires a marked isolated absolute mainnet-copy or regtest data directory."));
+    }
+    const auto conf = args.GetPathArg("-conf");
+    if (!args.IsArgSet("-conf") || !conf.is_absolute() || !fs::is_regular_file(conf) || fs::file_size(conf) != 0) {
+        return InitError(Untranslated("Sestovi local qualification requires an explicit empty absolute configuration file."));
+    }
+    if (chain == ChainType::MAIN &&
+        (!fs::is_directory(args.GetDataDirNet() / "blocks" / "index") ||
+         !fs::is_directory(args.GetDataDirNet() / "chainstate"))) {
+        return InitError(Untranslated("Sestovi mainnet wallet qualification requires a disposable copy of a previously validated checkpoint."));
+    }
+    for (const auto* option : {"-networkactive", "-listen", "-listenonion", "-dnsseed",
+                               "-fixedseeds", "-discover", "-natpmp", "-i2pacceptincoming",
+                               "-privatebroadcast", "-enablemainnetmining", "-recoverstalemainnettip",
+                               "-disablewallet"}) {
+        if (!args.IsArgSet(option) || args.GetBoolArg(option, true)) {
+            return InitError(Untranslated(std::string("Sestovi local qualification requires ") + option + "=0"));
+        }
+    }
+    if (!args.IsArgSet("-server") || !args.GetBoolArg("-server", false) ||
+        args.GetArg("-assumevalid", "") != "0" ||
+        args.GetIntArg("-maxconnections", -1) != 0 ||
+        args.GetArgs("-rpcbind") != std::vector<std::string>{"127.0.0.1"} ||
+        args.GetArgs("-rpcallowip") != std::vector<std::string>{"127.0.0.1"}) {
+        return InitError(Untranslated("Sestovi local qualification requires full scripts, no P2P connections, and cookie-authenticated IPv4 loopback RPC."));
+    }
+    for (const auto* option : {"-blocksdir", "-walletdir", "-wallet", "-loadblock", "-addnode", "-connect",
+                               "-seednode", "-bind", "-whitebind", "-ipcbind", "-proxy", "-onion",
+                               "-i2psam", "-externalip", "-rpcuser", "-rpcpassword", "-rpcauth",
+                               "-rpccookiefile", "-walletnotify", "-blocknotify", "-startupnotify", "-shutdownnotify"}) {
+        if (!args.GetArgs(option).empty()) {
+            return InitError(Untranslated(std::string("Sestovi local qualification rejects ") + option));
+        }
+    }
+    if (args.GetBoolArg("-reindex", false) || args.GetBoolArg("-reindex-chainstate", false)) {
+        return InitError(Untranslated("Sestovi local wallet qualification cannot reindex the copied checkpoint."));
+    }
+    return true;
+}
+#endif
+
 bool AppInitParameterInteraction(const ArgsManager& args)
 {
 #if SESTOVI_ENGINEERING_COMPILE_ONLY
     return InitError(Untranslated("Sestovi engineering compile only: node startup prohibited pending integration review."));
+#endif
+#if SESTOVI_LOCAL_QUALIFICATION_ONLY
+    if (!CheckSestoviLocalQualificationOptions(args)) return false;
 #endif
     const CChainParams& chainparams = Params();
     // ********************************************************* Step 2: parameter interactions
@@ -1421,6 +1472,9 @@ bool AppInitMain(NodeContext& node, interfaces::BlockAndHeaderTipInfo* tip_info)
     return InitError(Untranslated("Sestovi engineering compile only: node startup prohibited pending integration review."));
 #endif
     const ArgsManager& args = *Assert(node.args);
+#if SESTOVI_LOCAL_QUALIFICATION_ONLY
+    if (!CheckSestoviLocalQualificationOptions(args)) return false;
+#endif
     const CChainParams& chainparams = Params();
 
     auto opt_max_upload = ParseByteUnits(args.GetArg("-maxuploadtarget", DEFAULT_MAX_UPLOAD_TARGET), ByteUnit::M);
