@@ -13,12 +13,20 @@ test -z "$(ip -6 route show)"
 test "$(id -u)" -ne 0
 printf '%s\n' 'PASS: disposable unprivileged process; only loopback interface; no IPv4 or IPv6 route' | tee "$EVID/isolation.txt"
 (cd "$BIN" && sha256sum -c "$EVID/binaries.sha256")
-mkdir -p "$LAB/tool/regtest/wallets"
-"$BIN/sestovi-wallet" -version > "$EVID/wallet-tool-version.txt"
-"$BIN/sestovi-wallet" -regtest "-datadir=$LAB/tool" -wallet=tool-only create > "$EVID/wallet-tool-create.txt"
-"$BIN/sestovi-wallet" -regtest "-datadir=$LAB/tool" -wallet=tool-only info > "$EVID/wallet-tool-info.txt"
-echo "PASS: standalone wallet utility startup, synthetic create and info"
 failed=0
+mkdir -p "$LAB/tool/regtest/wallets"
+# Sestovi deliberately exposes -chain=regtest, not Bitcoin's -regtest alias.
+# Record the standalone utility separately; its failure must not suppress
+# independent regression and daemon qualification in an already isolated lab.
+if "$BIN/sestovi-wallet" -version > "$EVID/wallet-tool-version.txt" 2>&1 &&
+   "$BIN/sestovi-wallet" -chain=regtest "-datadir=$LAB/tool" -wallet=tool-only create > "$EVID/wallet-tool-create.txt" 2>&1 &&
+   "$BIN/sestovi-wallet" -chain=regtest "-datadir=$LAB/tool" -wallet=tool-only info > "$EVID/wallet-tool-info.txt" 2>&1
+then
+ echo "PASS: standalone wallet utility startup, synthetic create and info" | tee "$EVID/wallet-tool-result.txt"
+else
+ echo "FAIL: standalone wallet utility; see individual logs" | tee "$EVID/wallet-tool-result.txt"
+ failed=1
+fi
 : > "$EVID/regressions.tsv"
 for case in \
  native_cpu_mining_tests/opt_in_and_continuous_transition \

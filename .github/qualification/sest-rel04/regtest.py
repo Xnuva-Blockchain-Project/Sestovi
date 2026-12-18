@@ -35,7 +35,7 @@ class RPCError(RuntimeError):
     pass
 
 def rpc(method, *args, wallet=None, timeout=900, expected_error=None):
-    cmd = [str(binary / "sestovi-cli"), "-regtest", f"-datadir={data}",
+    cmd = [str(binary / "sestovi-cli"), "-chain=regtest", f"-datadir={data}",
            f"-conf={conf}", "-rpcconnect=127.0.0.1", f"-rpcport={port}"]
     if wallet:
         cmd.append("-rpcwallet=" + wallet)
@@ -91,7 +91,7 @@ try:
     check("OS namespace contains loopback only", len(links) == 1 and ": lo:" in links[0])
     check("no IPv4/IPv6 route", not subprocess.check_output(["ip", "route", "show"], text=True).strip()
           and not subprocess.check_output(["ip", "-6", "route", "show"], text=True).strip())
-    opts = ["-regtest", f"-datadir={data}", f"-conf={conf}", "-server=1",
+    opts = ["-chain=regtest", f"-datadir={data}", f"-conf={conf}", "-server=1",
             "-networkactive=0", "-listen=0", "-listenonion=0", "-dnsseed=0",
             "-fixedseeds=0", "-discover=0", "-natpmp=0", "-i2pacceptincoming=0",
             "-privatebroadcast=0", "-enablemainnetmining=0", "-recoverstalemainnettip=0",
