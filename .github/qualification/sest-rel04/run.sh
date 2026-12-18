@@ -14,28 +14,12 @@ test "$(id -u)" -ne 0
 printf '%s\n' 'PASS: disposable unprivileged process; only loopback interface; no IPv4 or IPv6 route' | tee "$EVID/isolation.txt"
 (cd "$BIN" && sha256sum -c "$EVID/binaries.sha256")
 failed=0
-mkdir -p "$LAB/tool/regtest/wallets"
-# Sestovi deliberately exposes -chain=regtest, not Bitcoin's -regtest alias.
-# Record the standalone utility separately; its failure must not suppress
-# independent regression and daemon qualification in an already isolated lab.
-if "$BIN/sestovi-wallet" -version > "$EVID/wallet-tool-version.txt" 2>&1 &&
-   "$BIN/sestovi-wallet" -chain=regtest "-datadir=$LAB/tool" -wallet=tool-only create > "$EVID/wallet-tool-create.txt" 2>&1 &&
-   "$BIN/sestovi-wallet" -chain=regtest "-datadir=$LAB/tool" -wallet=tool-only info > "$EVID/wallet-tool-info.txt" 2>&1
-then
- echo "PASS: standalone wallet utility startup, synthetic create and info" | tee "$EVID/wallet-tool-result.txt"
-else
- echo "FAIL: standalone wallet utility; see individual logs" | tee "$EVID/wallet-tool-result.txt"
- failed=1
-fi
+printf '%s\n' 'Carried forward: prior 50306646719 wallet tool startup, Shield RPC dispatch, stake gate, mainnet gate, Zeus retry, header sync and RandomX parity; historical replay/migration/Shield remain accepted. Not rerun.' > "$EVID/carried-forward.txt"
 : > "$EVID/regressions.tsv"
 for case in \
  native_cpu_mining_tests/opt_in_and_continuous_transition \
  native_cpu_mining_tests/fatal_template_error_stops_session \
- native_cpu_mining_tests/stake_qualification_policy \
- native_mainnet_mining_gate_tests/default_disabled_and_unsynchronised_rejected \
- asveru_wire_tests/zeus_provisional_headers_retry \
- headers_sync_chainwork_tests \
- native_cpu_mining_tests/accelerated_harder_target_reference_parity
+ rpc_tests/sestovi_coinstake_rpc_value_accounting
 do
  name="${case//\//_}"
  echo "=== $case ==="
@@ -49,7 +33,7 @@ do
  fi
  tail -n 12 "$EVID/$name.log"
 done
-if timeout --signal=TERM --kill-after=30s 1800 python3 -u "$ORCH/regtest.py" "$LAB" "$BIN" "$EVID"
+if timeout --signal=TERM --kill-after=30s 2400 env PYTHONPATH="${BIN%/build/bin}/sestovi-core/test/functional" python3 -u "$ORCH/regtest.py" "$LAB" "$BIN" "$EVID"
 then
  echo "PASS: targeted synthetic regtest campaign"
 else

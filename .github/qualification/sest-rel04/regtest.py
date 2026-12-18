@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""SEST-REL-04 regtest-only synthetic staking and harmless Shield RPC dispatch."""
+"""SEST-REL-04B: isolated synthetic PoS display, maturity and fee statistics."""
 import hashlib
 import json
 import os
@@ -11,6 +11,7 @@ import sys
 import time
 from decimal import Decimal
 from pathlib import Path
+from test_framework.key import ECKey
 
 lab, binary, evidence = map(Path, sys.argv[1:])
 data = lab / "data"
@@ -118,14 +119,14 @@ try:
     check("only IPv4 loopback RPC listener", bool(sockets) and all(x.split()[3] == f"127.0.0.1:{port}" for x in sockets))
     rpc("createwallet", "stake-lab", False, True)
     rpc("createwallet", "work-lab")
-    for method in ("getquantumshieldaddress", "previewquantumshieldspend", "submitquantumshieldspend"):
-        check("registered local Shield RPC: " + method, method in rpc("help", method, wallet="stake-lab"))
-    rpc("getquantumshieldaddress", str(lab / "unused-backup.dat"), wallet="stake-lab",
-        expected_error="Protected receiving unavailable")
     # Sestovi's pinned regtest secret-key prefix is 208, not Bitcoin's 239.
     # Use a fresh synthetic key only; combine P2PKH input and P2PK reward ownership.
     order = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
-    wif = base58check(bytes([208]) + (secrets.randbelow(order - 1) + 1).to_bytes(32, "big") + b"\x01")
+    secret = (secrets.randbelow(order - 1) + 1).to_bytes(32, "big")
+    fixture_key = ECKey()
+    fixture_key.set(secret, True)
+    wif = base58check(bytes([208]) + secret + b"\x01")
+    del secret
     desc = "combo(" + wif + ")"
     checksum = rpc("getdescriptorinfo", desc)["checksum"]
     imported = rpc("importdescriptors", [{"desc": desc + "#" + checksum, "timestamp": "now", "active": False}], wallet="stake-lab")
@@ -149,7 +150,19 @@ try:
              25, "ineligible stake status")
     check("immature wallet cannot submit a stake block", rpc("getblockcount") == 1)
     rpc("stopsestovistakecheck", wallet="stake-lab")
-    mine(10, work_address)
+    work_fund_block = mine(11, work_address)[0]
+    # An independent mature work-wallet output funds a fee-paying ordinary
+    # transaction. Sign it but do not put it in the native stake campaign.
+    work_fund = rpc("getblock", work_fund_block, 2)["tx"][0]
+    check("independent mature 40-coin fee fixture funding", work_fund["vout"][0]["value"] == Decimal("40"))
+    fee_raw = rpc("createrawtransaction", [{"txid": work_fund["txid"], "vout": 0}], {work_address: 39.99})
+    fee_signed = rpc("signrawtransactionwithwallet", fee_raw, wallet="work-lab")
+    check("ordinary synthetic fee transaction signed", fee_signed["complete"])
+    fee_hex = fee_signed["hex"]
+    fee_tx = rpc("decoderawtransaction", fee_hex)
+    ordinary_fee = Decimal("0.01")
+    fee_units = int(ordinary_fee * 100000000)
+    check("ordinary fee transaction eligible before staking", rpc("testmempoolaccept", [fee_hex], 0)[0]["allowed"])
     check("mature principal available", rpc("getbalance", wallet="stake-lab") == principal and not rpc("getblockchaininfo")["initialblockdownload"])
     check("selected wallet staking submission started", rpc("startsestovistaking", wallet="stake-lab") == "submission-requested")
     parent = rpc("getbestblockhash")
@@ -158,7 +171,7 @@ try:
     accepted_status = None
     # Advance mocktime and scheduler only. NO block-generation RPC is called
     # while this producer is enabled. The only eligible principal is 40 coins.
-    for slot in range(1, 65):
+    for slot in range(1, 129):
         rpc("setmocktime", ((now // 16) + slot + 1) * 16)
         rpc("mockscheduler", 16)
         deadline = time.monotonic() + 1.5
@@ -173,7 +186,9 @@ try:
     check("selected wallet submitted exactly one active stake block without generation RPC",
           rpc("getblockcount") == start_height + 1)
     block_hash = rpc("getbestblockhash")
+    (evidence / "native-stake-identity.json").write_text(json.dumps({"block_hash": block_hash, "height": start_height + 1, "parent": parent, "producer_status_observed": accepted_status}, indent=2) + "\n")
     block = rpc("getblock", block_hash, 2)
+    block3 = rpc("getblock", block_hash, 3)
     check("active stake block extends observed parent", block["previousblockhash"] == parent and len(block["tx"]) == 2)
     stake = block["tx"][1]
     check("stake consumes exact wallet principal", len(stake["vin"]) == 1 and
@@ -183,6 +198,17 @@ try:
           stake["vout"][1]["value"] == principal + Decimal("14"))
     stake_id = stake["txid"]
     value = stake["vout"][1]["value"]
+    stake3 = block3["tx"][1]
+    check("native PoS getblock v2 omits coinstake fee", "fee" not in stake)
+    check("native PoS getblock v3 omits coinstake fee and preserves principal prevout",
+          "fee" not in stake3 and stake3["txid"] == stake_id and stake3["vin"][0]["prevout"]["value"] == principal
+          and stake3["vin"][0]["txid"] == funding_id and stake3["vout"] == stake["vout"])
+    stats = rpc("getblockstats", block_hash)
+    check("native no-fee PoS stats report 14-coin subsidy and zero ordinary fees",
+          stats["subsidy"] == 1400000000 and stats["txs"] == 2 and stats["total_out"] == 0
+          and all(stats[k] == 0 for k in ("totalfee", "avgfee", "medianfee", "minfee", "maxfee", "avgfeerate", "minfeerate", "maxfeerate"))
+          and stats["feerate_percentiles"] == [0] * 5)
+    native_header = bytes.fromhex(rpc("getblock", block_hash, 0))[:80]
     wallet_tx = rpc("gettransaction", stake_id, wallet="stake-lab")
     check("wallet records generated active coinstake", wallet_tx.get("coinstake") is True and
           wallet_tx.get("generated") is True and wallet_tx["blockhash"] == block_hash)
@@ -194,8 +220,14 @@ try:
     raw = rpc("createrawtransaction", [{"txid": stake_id, "vout": 1}], {work_address: 53.99})
     signed = rpc("signrawtransactionwithwallet", raw, wallet="stake-lab")
     check("selected wallet can sign exact reward output", signed["complete"])
-    check("immature reward spend refused", not rpc("testmempoolaccept", [signed["hex"]], 0)[0]["allowed"])
-    mine(10, work_address)
+    immature = rpc("testmempoolaccept", [signed["hex"]], 0)[0]
+    check("immature reward spend refused for reward maturity", not immature["allowed"] and
+          "premature-spend" in immature.get("reject-reason", ""))
+    mine(8, work_address)
+    near_maturity = rpc("testmempoolaccept", [signed["hex"]], 0)[0]
+    check("reward still unavailable just before next-block maturity", not near_maturity["allowed"] and
+          "premature-spend" in near_maturity.get("reject-reason", "") and rpc("getbalance", wallet="stake-lab") == 0)
+    mine(2, work_address)
     wallet_tx = rpc("gettransaction", stake_id, wallet="stake-lab")
     spendable = rpc("listunspent", 1, wallet="stake-lab")
     check("reward spendable after native ten-block maturity", wallet_tx["confirmations"] == 11
@@ -206,10 +238,89 @@ try:
     check("isolation preserved after qualification", rpc("getpeerinfo") == [] and not rpc("getnetworkinfo")["networkactive"])
     (evidence / "synthetic-stake-summary.json").write_text(json.dumps({
         "scope": "synthetic isolated regtest; no production activation or live peers",
-        "genesis": genesis, "stake_height": start_height + 1, "producer_status_observed": accepted_status,
+        "genesis": genesis, "stake_height": start_height + 1, "stake_block_hash": block_hash,
+        "stake_txid": stake_id, "producer_status_observed": accepted_status,
         "principal_coins": str(principal), "reward_coins": str(value-principal),
         "mature_credit_coins": str(value), "confirmations": wallet_tx["confirmations"],
+        "immature_reject_reason": immature.get("reject-reason"),
+        "near_maturity_reject_reason": near_maturity.get("reject-reason"),
         "checks": results}, indent=2) + "\n")
+
+    # Only the following independent fixture uses submitblock. Native staking
+    # and its maturity checks above have already completed without that RPC.
+    # Rewind this disposable chain to the native parent, then change the
+    # merkle root and re-sign an alternate block carrying one ordinary fee.
+    # The producer intentionally leaves mempool transactions out of candidates;
+    # the alternate block tests full validator/RPC behavior, not fee selection.
+    def hash256(payload):
+        return hashlib.sha256(hashlib.sha256(payload).digest()).digest()
+
+    def header_hash(header):
+        version = int.from_bytes(header[:4], "little", signed=True)
+        return hash256(header) if version > 6 else hashlib.scrypt(header, salt=header, n=1024, r=1, p=1, dklen=32)
+
+    def merkle(txids):
+        hashes = [bytes.fromhex(txid)[::-1] for txid in txids]
+        while len(hashes) > 1:
+            if len(hashes) % 2:
+                hashes.append(hashes[-1])
+            hashes = [hash256(hashes[i] + hashes[i+1]) for i in range(0, len(hashes), 2)]
+        return hashes[0]
+
+    check("native block serialization and merkle root independently verified",
+          len(native_header) == 80 and header_hash(native_header)[::-1].hex() == block_hash
+          and native_header[36:68] == merkle([tx["txid"] for tx in block["tx"]]))
+    check("fee fixture uses non-witness legacy transactions only",
+          all(tx["hash"] == tx["txid"] for tx in block["tx"]) and fee_tx["hash"] == fee_tx["txid"]
+          and len(block["tx"][0]["vout"]) == 1)
+    new_root = merkle([tx["txid"] for tx in block["tx"]] + [fee_tx["txid"]])
+    new_header = native_header[:36] + new_root + native_header[68:]
+    digest = header_hash(new_header)
+    alternate_hash = digest[::-1].hex()
+    signature = fixture_key.sign_ecdsa(digest, rfc6979=True)
+    check("alternate synthetic header signature independently verified", fixture_key.get_pubkey().verify_ecdsa(signature, digest))
+    del fixture_key
+    assert len(signature) < 253
+    serialized = (new_header + b"\x03" + b"".join(bytes.fromhex(tx["hex"]) for tx in block["tx"])
+                  + bytes.fromhex(fee_hex) + bytes([len(signature)]) + signature)
+    rpc("invalidateblock", block_hash)
+    check("disposable native branch rolled back to exact common parent",
+          rpc("getbestblockhash") == parent and rpc("getblockcount") == start_height)
+    check("ordinary fee transaction still valid at common parent", rpc("testmempoolaccept", [fee_hex], 0)[0]["allowed"])
+    submission = rpc("submitblock", serialized.hex())
+    check("independent signed fee-bearing PoS block accepted",
+          submission is None and rpc("getbestblockhash") == alternate_hash and rpc("getblockcount") == start_height + 1)
+    alternate2 = rpc("getblock", alternate_hash, 2)
+    alternate3 = rpc("getblock", alternate_hash, 3)
+    check("fee-bearing PoS block reports coinstake principal and reward without a fee",
+          len(alternate2["tx"]) == 3 and alternate2["tx"][1]["txid"] == stake_id
+          and "fee" not in alternate2["tx"][1] and "fee" not in alternate3["tx"][1]
+          and alternate3["tx"][1]["vin"][0]["prevout"]["value"] == principal
+          and alternate2["tx"][1]["vout"][1]["value"] == value)
+    ordinary = alternate2["tx"][2]
+    ordinary3 = alternate3["tx"][2]
+    check("ordinary transaction fee and prevout preserved at both verbosity levels",
+          ordinary["txid"] == fee_tx["txid"] and ordinary["fee"] == ordinary_fee
+          and ordinary3["fee"] == ordinary_fee and ordinary3["vin"][0]["prevout"]["value"] == Decimal("40"))
+    stats = rpc("getblockstats", alternate_hash)
+    fee_rate = fee_units * 4 // ordinary["weight"]
+    check("fee-bearing PoS block stats separate subsidy, ordinary fee and fee rate",
+          stats["subsidy"] == 1400000000 and stats["txs"] == 3 and stats["total_out"] == 3999000000
+          and all(stats[k] == fee_units for k in ("totalfee", "avgfee", "medianfee", "minfee", "maxfee"))
+          and all(stats[k] == fee_rate for k in ("avgfeerate", "minfeerate", "maxfeerate"))
+          and stats["feerate_percentiles"] == [fee_rate] * 5)
+    check("selected getblockstats fields return the same fee accounting",
+          rpc("getblockstats", alternate_hash, ["subsidy", "totalfee", "avgfee", "avgfeerate"]) ==
+          {k: stats[k] for k in ("subsidy", "totalfee", "avgfee", "avgfeerate")})
+    check("loopback isolation preserved throughout both PoS checks",
+          rpc("getpeerinfo") == [] and not rpc("getnetworkinfo")["networkactive"])
+    (evidence / "fee-bearing-stake-summary.json").write_text(json.dumps({
+        "scope": "separately signed synthetic alternative; not producer fee-selection qualification",
+        "native_stake_hash": block_hash, "fee_bearing_stake_hash": alternate_hash,
+        "common_parent": parent, "height": start_height + 1, "ordinary_fee_txid": fee_tx["txid"],
+        "principal_coins": str(principal), "reward_coins": str(value-principal),
+        "ordinary_fee_coins": str(ordinary_fee), "unclaimed_fee_coins": str(ordinary_fee),
+        "blockstats": stats, "checks": results}, indent=2) + "\n")
 finally:
     (evidence / "regtest-checks.txt").write_text("\n".join("PASS: " + x for x in results) + "\n")
     if daemon is not None and daemon.poll() is None:

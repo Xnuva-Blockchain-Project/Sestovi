@@ -1,4 +1,4 @@
-name: SEST-REL-04 isolated native qualification
+name: SEST-REL-04B targeted isolated native qualification
 on:
   push:
     branches: [qualification/sest-rel04-github-20261218]
@@ -9,14 +9,14 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: sest-rel04-521ea37
+  group: sest-rel04-8a1a79f
   cancel-in-progress: false
 jobs:
   native:
     runs-on: ubuntu-22.04
     timeout-minutes: 350
     env:
-      SOURCE_SHA: 521ea379c817077b2ada65aededdbf934982be28
+      SOURCE_SHA: 8a1a79ffecb723e3b90e8d1da156a497df114241
       SSL_SHA: 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -117,7 +117,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: sest-rel04-evidence-521ea37
+          name: sest-rel04-evidence-8a1a79f
           path: evidence/
           if-no-files-found: error
           retention-days: 14
