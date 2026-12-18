@@ -292,6 +292,9 @@ public:
     //! Local in-process native custody only; remote interfaces default unavailable.
     virtual ChainstateManager* localChainstateManager() { return nullptr; }
 
+    //! Local node-only wallet RPCs. Offline and remote chain interfaces register none.
+    virtual void forEachLocalWalletRPC(const std::function<void(const CRPCCommand&)>&) const {}
+
     //! Check if in IBD.
     virtual bool isInitialBlockDownload() = 0;
 

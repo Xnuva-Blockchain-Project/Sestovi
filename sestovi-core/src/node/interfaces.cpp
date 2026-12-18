@@ -69,6 +69,9 @@
 #include <versionbits.h>
 
 #include <bitcoin-build-config.h> // IWYU pragma: keep
+#ifdef PROFUNDUS_NATIVE_WALLET_CUSTODY
+#include <wallet/rpc/profundus.h>
+#endif
 
 #include <any>
 #include <memory>
@@ -779,6 +782,12 @@ public:
         return GetPruneHeight(chainman().m_blockman, chainman().ActiveChain());
     }
     ChainstateManager* localChainstateManager() override { return m_node.chainman.get(); }
+#ifdef PROFUNDUS_NATIVE_WALLET_CUSTODY
+    void forEachLocalWalletRPC(const std::function<void(const CRPCCommand&)>& register_command) const override
+    {
+        for (const auto& command : wallet::GetProfundusWalletRPCCommands()) register_command(command);
+    }
+#endif
     bool isReadyToBroadcast() override { return !chainman().m_blockman.LoadingBlocks() && !isInitialBlockDownload(); }
     bool isInitialBlockDownload() override
     {
