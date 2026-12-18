@@ -1,0 +1,123 @@
+name: SEST-REL-04 isolated native qualification
+on:
+  push:
+    branches: [qualification/sest-rel04-github-20261218]
+    paths:
+      - '.github/workflows/sest-rel04-qualification.yml'
+      - '.github/qualification/sest-rel04/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: sest-rel04-521ea37
+  cancel-in-progress: false
+jobs:
+  native:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 350
+    env:
+      SOURCE_SHA: 521ea379c817077b2ada65aededdbf934982be28
+      SSL_SHA: 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: orchestration
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          path: source
+          persist-credentials: false
+      - name: Prepare pinned source and dependencies
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          mkdir evidence
+          cd source
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          git rev-parse HEAD > ../evidence/source-sha.txt
+          git -C ../orchestration rev-parse HEAD > ../evidence/orchestration-sha.txt
+          git submodule update --init --recursive modules/pos
+          git submodule status --recursive modules/pos | tee ../evidence/submodules.txt
+          test "$(git -C modules/pos rev-parse HEAD)" = "$(git rev-parse HEAD:modules/pos)"
+          for pair in \
+            profundus-pq-provider:e5c6c435625f6803c7d5322462c1649c6341957e \
+            profundus-protected-tx:bb2702df86381a4aff7920e7f237a558855554b8 \
+            profundus-validation:132686818bf6811f69f192852f2f4f58f7116ddb \
+            profundus-wallet-keys:0fb5407a616f2060661b6f366153a860e498ec22; do
+            module="${pair%:*}"
+            actual="$(git rev-parse "HEAD:programme/modules/$module")"
+            test "$actual" = "${pair#*:}"
+            printf '%s %s\n' "$module" "$actual" >> ../evidence/shield-module-trees.txt
+          done
+          git diff --exit-code
+          sudo apt-get update
+          sudo apt-get install -y gcc-12 g++-12 cmake ninja-build libboost-dev libevent-dev libsqlite3-dev pkgconf curl perl python3 iproute2
+          dpkg-query -W > ../evidence/packages.txt
+          gcc-12 --version > ../evidence/compiler.txt
+          cd ..
+          SSL="$RUNNER_TEMP/sestovi-openssl"
+          curl --fail --location --retry 3 https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz -o "$RUNNER_TEMP/openssl.tar.gz"
+          printf '%s  %s\n' "$SSL_SHA" "$RUNNER_TEMP/openssl.tar.gz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/ssl-src"
+          tar -xzf "$RUNNER_TEMP/openssl.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/ssl-src"
+          (cd "$RUNNER_TEMP/ssl-src"
+           CC=gcc-12 ./Configure linux-x86_64 --prefix="$SSL" --libdir=lib no-shared no-tests
+           make -j2
+           make install_sw)
+          echo "SSL=$SSL" >> "$GITHUB_ENV"
+      - name: One headless native engineering build
+        run: |
+          set -Eeuo pipefail
+          cd source
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          cmake -S sestovi-core -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=gcc-12 -DCMAKE_CXX_COMPILER=g++-12 \
+            -DOPENSSL_ROOT_DIR="$SSL" -DOPENSSL_USE_STATIC_LIBS=TRUE \
+            -DOPENSSL_CRYPTO_LIBRARY="$SSL/lib/libcrypto.a" -DOPENSSL_INCLUDE_DIR="$SSL/include" \
+            -DBUILD_DAEMON=ON -DBUILD_CLI=ON -DBUILD_WALLET_TOOL=ON -DBUILD_TESTS=ON \
+            -DENABLE_WALLET=ON -DAURZOLA_NATIVE_CPU_MINING=ON -DXNUVA_ENABLE_RANDOMX=ON \
+            -DAURZOLA_ENABLE_QUANTUMSHIELD=ON -DBUILD_GUI=OFF -DENABLE_IPC=OFF \
+            -DASVERU_PRODUCTION_QUALIFICATION=OFF -DSESTOVI_ENGINEERING_COMPILE_ONLY=OFF \
+            -DSESTOVI_LOCAL_QUALIFICATION_ONLY=ON 2>&1 | tee ../evidence/configure.log
+          for flag in BUILD_DAEMON BUILD_CLI BUILD_WALLET_TOOL BUILD_TESTS ENABLE_WALLET AURZOLA_NATIVE_CPU_MINING XNUVA_ENABLE_RANDOMX AURZOLA_ENABLE_QUANTUMSHIELD SESTOVI_LOCAL_QUALIFICATION_ONLY; do
+            grep -qx "$flag:BOOL=ON" build/CMakeCache.txt
+          done
+          grep -qx 'SESTOVI_ENGINEERING_COMPILE_ONLY:BOOL=OFF' build/CMakeCache.txt
+          grep -qx 'ASVERU_PRODUCTION_QUALIFICATION:BOOL=OFF' build/CMakeCache.txt
+          cp build/CMakeCache.txt ../evidence/
+          cmake --build build --parallel 2 --target xnuva_daemon xnuva_rpc_cli xnuva_wallet_tool test_bitcoin 2>&1 | tee ../evidence/build.log
+          (cd build/bin
+           sha256sum sestovid sestovi-cli sestovi-wallet test_bitcoin) | tee ../evidence/binaries.sha256
+          file build/bin/{sestovid,sestovi-cli,sestovi-wallet,test_bitcoin} > ../evidence/architecture.txt
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          git diff --exit-code
+      - name: Isolated targeted runtime and unit qualification
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          BIN="$GITHUB_WORKSPACE/source/build/bin"
+          EVID="$GITHUB_WORKSPACE/evidence"
+          ORCH="$GITHUB_WORKSPACE/orchestration/.github/qualification/sest-rel04"
+          (cd "$BIN" && sha256sum -c "$EVID/binaries.sha256")
+          LAB="$(mktemp -d "$RUNNER_TEMP/sest-rel04.XXXXXXXX")"
+          trap 'rm -rf "$LAB"' EXIT
+          mkdir "$LAB/home" "$LAB/tmp"
+          sudo unshare --net -- bash -c '
+            set -Eeuo pipefail
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            test -z "$(ip route show)"
+            ip -o link show
+            exec runuser -u "$1" -- env HOME="$2/home" TMPDIR="$2/tmp" \
+              bash "$5/run.sh" "$2" "$3" "$4" "$5"
+          ' _ "$(id -un)" "$LAB" "$BIN" "$EVID" "$ORCH" 2>&1 | tee "$EVID/isolation-and-results.log"
+      - name: Upload text-only qualification evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sest-rel04-evidence-521ea37
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 14
