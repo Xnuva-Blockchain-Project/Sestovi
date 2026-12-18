@@ -38,3 +38,29 @@ follow separately. No changes to the running network, consensus or emission.
 
 ## P11V follow-up
 The compile failure at 4b811ab requires the complete SignalInterrupt header; applied here and to the alpha engineering branch. Replay inputs must be absolute existing regular files. A separate Ubuntu CI workflow compiles only the offline daemon and checks that unmarked startup fails. It does not replay real historical blocks; those must be supplied from independently copied existing chain data. No release artifacts are uploaded.
+
+## P11X — ordered incremental hybrid replay correction (18 December 2026)
+
+Operator compiled the exact P11W offline daemon and verified copied input SHA-256
+`9fbf6da2d6922a3ee92e104a9c252ed4042814ae120d732250ab275a01bd4117`.
+Startup in a separate network namespace, disabled wallet/P2P/RPC, and
+`-assumevalid=0` was observed. Import nevertheless loaded only two blocks and
+the active chain reached height 2. No replay checkpoint was accepted.
+
+The ordinary bulk importer defers active-chain connection until the batch
+finishes, but Sestovi's full hybrid proof admission requires the actual
+parent UTXO view and proof/stake-modifier metadata. That is a concrete
+incompatibility with offline bulk import, not permission to bypass
+validation. Under the offline-only build flag, the importer now connects each
+accepted block before admitting the next; it logs and stops on rejected
+blocks, unknown parents, malformed block bodies, or failure to connect the
+expected block. Production and ordinary network import are unchanged.
+
+Use an independently verified parent-ordered canonical stream ending at the
+corroborated target, preserving the raw capture and its checksum. Zeus block
+identities use the Scrypt header hash through version 6 and double SHA-256
+for version 7 and above; Scrypt PoW remains separate. Authenticate all
+ordered ancestry against the legacy RPC anchors. A header inventory is not
+a substitute for full native script and stake validation. This correction
+has not yet been compiled or replayed; retain the separate offline sandbox
+and all existing production admission interlocks.

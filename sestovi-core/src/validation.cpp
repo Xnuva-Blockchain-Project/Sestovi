@@ -5439,6 +5439,9 @@ void ChainstateManager::LoadExternalBlockFile(
     const CChainParams& params{GetParams()};
 
     int nLoaded = 0;
+#if SESTOVI_OFFLINE_REPLAY_ONLY
+    bool replay_failed = false;
+#endif
     try {
         BufferedFile blkdat{file_in, 2 * MAX_BLOCK_SERIALIZED_SIZE, MAX_BLOCK_SERIALIZED_SIZE + 8};
         // nRewind indicates where to resume scanning in case something goes wrong,
@@ -5489,6 +5492,12 @@ void ChainstateManager::LoadExternalBlockFile(
                     LOCK(cs_main);
                     // detect out of order blocks, and store them for later
                     if (hash != params.GetConsensus().hashGenesisBlock && !m_blockman.LookupBlockIndex(header.hashPrevBlock)) {
+#if SESTOVI_OFFLINE_REPLAY_ONLY
+                        LogError("Sestovi offline replay: ordered input has missing parent %s for block %s\n",
+                                 header.hashPrevBlock.ToString(), hash.ToString());
+                        replay_failed = true;
+                        break;
+#endif
                         LogDebug(BCLog::REINDEX, "%s: Out of order block %s, parent %s not known\n", __func__, hash.ToString(),
                                  header.hashPrevBlock.ToString());
                         if (dbp && blocks_with_unknown_parent) {
@@ -5509,6 +5518,13 @@ void ChainstateManager::LoadExternalBlockFile(
                         BlockValidationState state;
                         if (AcceptBlock(pblock, state, nullptr, true, dbp, nullptr, true)) {
                             nLoaded++;
+#if SESTOVI_OFFLINE_REPLAY_ONLY
+                        } else {
+                            LogError("Sestovi offline replay: rejected block %s at file offset %u: %s\n",
+                                     hash.ToString(), nBlockPos, state.ToString());
+                            replay_failed = true;
+                            break;
+#endif
                         }
                         if (state.IsError()) {
                             break;
@@ -5532,6 +5548,25 @@ void ChainstateManager::LoadExternalBlockFile(
                     }
                 }
 
+#if SESTOVI_OFFLINE_REPLAY_ONLY
+                // Hybrid proof admission requires the next block's parent to have
+                // a fully authenticated active UTXO view and stake modifier.
+                // Never batch unconnected headers ahead of full-block validation
+                // in this isolated, ordered historical replay profile.
+                if (pblock) {
+                    if (auto result{ActivateBestChains()}; !result) {
+                        LogError("Sestovi offline replay: %s\n", util::ErrorString(result).original);
+                        replay_failed = true;
+                        break;
+                    }
+                    if (!WITH_LOCK(cs_main, return ActiveTip() && ActiveTip()->GetBlockHash() == hash)) {
+                        LogError("Sestovi offline replay: accepted data did not connect expected block %s\n",
+                                 hash.ToString());
+                        replay_failed = true;
+                        break;
+                    }
+                }
+#else
                 if (m_blockman.IsPruneMode() && m_blockman.m_blockfiles_indexed && pblock) {
                     // must update the tip for pruning to work while importing with -loadblock.
                     // this is a tradeoff to conserve disk space at the expense of time
@@ -5545,6 +5580,8 @@ void ChainstateManager::LoadExternalBlockFile(
                         break;
                     }
                 }
+
+#endif
 
                 NotifyHeaderTip();
 
@@ -5587,13 +5624,25 @@ void ChainstateManager::LoadExternalBlockFile(
                 // the reindex process is not the place to attempt to clean and/or compact the block files. if so desired, a studious node operator
                 // may use knowledge of the fact that the block files are not entirely pristine in order to prepare a set of pristine, and
                 // perhaps ordered, block files for later reindexing.
+#if SESTOVI_OFFLINE_REPLAY_ONLY
+                LogError("Sestovi offline replay: malformed block data at offset 0x%x: %s\n",
+                         (nRewind - 1), e.what());
+                replay_failed = true;
+                break;
+#else
                 LogDebug(BCLog::REINDEX, "%s: unexpected data at file offset 0x%x - %s. continuing\n", __func__, (nRewind - 1), e.what());
+#endif
             }
         }
     } catch (const std::runtime_error& e) {
         GetNotifications().fatalError(strprintf(_("System error while loading external block file: %s"), e.what()));
     }
     LogInfo("Loaded %i blocks from external file in %dms", nLoaded, Ticks<std::chrono::milliseconds>(SteadyClock::now() - start));
+#if SESTOVI_OFFLINE_REPLAY_ONLY
+    if (replay_failed) {
+        GetNotifications().fatalError(Untranslated("Sestovi offline historical replay stopped on an explicit import failure; see debug log."));
+    }
+#endif
 }
 
 bool ChainstateManager::ShouldCheckBlockIndex() const
