@@ -82,10 +82,14 @@ public:
 
     std::string operator()(const WitnessUnknown& id) const
     {
-        // TAO Revival predates SegWit/Bech32/Taproot. Do not create a new
-        // address family during the mechanical migration.
-        (void)id;
-        return {};
+        // Only the explicitly scheduled Quantum Shield v2 commitment format.
+        // Encoding is network-specific syntax, not proof of activation or ownership.
+        const auto& program = id.GetWitnessProgram();
+        if (m_params.Bech32HRP().empty() || id.GetWitnessVersion() != 2 || program.size() != 32) return {};
+        std::vector<unsigned char> data{2};
+        ConvertBits<8, 5, true>([&](unsigned char x) { data.push_back(x); },
+                                program.begin(), program.end());
+        return bech32::Encode(bech32::Encoding::BECH32M, m_params.Bech32HRP(), data);
     }
 
     std::string operator()(const CNoDestination& no) const { return {}; }
@@ -171,7 +175,7 @@ CTxDestination DecodeDestination(const std::string& str, const CChainParams& par
 
         // Restore historical witness version 0 first.
         // Higher witness versions remain separately gated.
-        if (version != 0) {
+        if (version != 0 && version != 2) {
             error_str = "Witness version requires separate compatibility qualification";
             return CNoDestination();
         }
@@ -230,6 +234,10 @@ CTxDestination DecodeDestination(const std::string& str, const CChainParams& par
                 return CNoDestination();
             }
 
+            if (version != 2 || data.size() != 32) {
+                error_str = "Unsupported Quantum Shield witness program";
+                return CNoDestination();
+            }
             return WitnessUnknown{version, data};
         } else {
             error_str = strprintf("Invalid padding in Bech32 data section");

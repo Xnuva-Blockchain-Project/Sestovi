@@ -20,6 +20,8 @@ target_compile_definitions(xnuva_core_node PRIVATE AURZOLA_ENABLE_QUANTUMSHIELD=
 if(ENABLE_WALLET)
   profundus_library(profundus_wallet_keys profundus-wallet-keys wallet_keys.cpp)
   target_link_libraries(profundus_wallet_keys PUBLIC profundus_validation)
+  target_sources(xnuva_core_wallet PRIVATE wallet/profundus_records.cpp)
+  target_compile_definitions(xnuva_core_wallet PRIVATE PROFUNDUS_NATIVE_WALLET_CUSTODY=1)
   target_link_libraries(xnuva_core_wallet PRIVATE profundus_wallet_keys)
 endif()
 

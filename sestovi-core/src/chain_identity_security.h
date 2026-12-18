@@ -20,10 +20,10 @@ struct ChainIdentityPolicy {
     bool production_block_creation_enabled;
 };
 
-// Sestovi historical evidence register (2026-09-02 Zeus dev node).
-// EZHScan read the same RPC; this is not independent corroboration.
-// Until independent replay/corroboration, this engineering branch cannot
-// authorize production block templates or local stake admission.
+// Sestovi historical anchor corroborated by operator RPC evidence from T620,
+// Node01 and Contabo at their common height 31319 on 2026-12-18.
+// Full-script replay, wallet preservation and producer admission still require
+// qualification. This branch cannot authorize templates or stake admission.
 inline constexpr ChainIdentityPolicy MAINNET_CHAIN_IDENTITY_POLICY{
     /* buried_anchor_height = */ 22339,
     /* genesis_hash = */ "000007a830306520fa2efc02258706ec6bac5514f6396b9313df676ac498e8ee",

@@ -1644,6 +1644,7 @@ bool CWallet::IsMine(const CTxDestination& dest) const
 bool CWallet::IsMine(const CScript& script) const
 {
     AssertLockHeld(cs_wallet);
+    if (IsQuantumShieldMine(script)) return true;
 
     // Search the cache so that IsMine is called only on the relevant SPKMs instead of on everything in m_spk_managers
     const auto& it = m_cached_spks.find(script);
@@ -2394,6 +2395,18 @@ bool CWallet::SignTransaction(CMutableTransaction& tx) const
 
 bool CWallet::SignTransaction(CMutableTransaction& tx, const std::map<COutPoint, Coin>& coins, int sighash, std::map<int, bilingual_str>& input_errors) const
 {
+    LOCK(cs_wallet);
+    // Native protected inputs must never be signed using a legacy signer.
+    for (size_t i = 0; i < tx.vin.size(); ++i) {
+        const auto coin = coins.find(tx.vin[i].prevout);
+        if (coin != coins.end()) {
+            const auto& script = coin->second.out.scriptPubKey;
+            if (IsQuantumShieldMine(script)) {
+                input_errors[static_cast<int>(i)] = _("Protected input requires Quantum Shield signing");
+                return false;
+            }
+        }
+    }
     // Try to sign with all ScriptPubKeyMans
     for (ScriptPubKeyMan* spk_man : GetAllScriptPubKeyMans()) {
         // spk_man->SignTransaction will return true if the transaction is complete,

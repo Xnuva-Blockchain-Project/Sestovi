@@ -14,6 +14,9 @@ void SetupChainParamsBaseOptions(ArgsManager& argsman)
     argsman.AddArg("-chain=<chain>",
                    "Select Sestovi main, test or isolated regtest chain.",
                    ArgsManager::ALLOW_ANY, OptionsCategory::CHAINPARAMS);
+    argsman.AddArg("-sestovishieldregtestheight=<height>",
+                   "Explicit isolated regtest Shield/SegWit activation height (1..999); rejected on main/test.",
+                   ArgsManager::ALLOW_ANY, OptionsCategory::CHAINPARAMS);
 }
 
 static std::unique_ptr<CBaseChainParams> globalChainBaseParams;

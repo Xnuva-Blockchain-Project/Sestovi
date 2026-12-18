@@ -107,6 +107,10 @@ validation::Outcome CheckCandidate(const CTransaction& transaction,
         }
         if(!count) return fail(Result::no_protected_inputs);
         if(!lab_active) return fail(Result::inactive);
+        // The shared transcript has no historical Hopium nTime field.
+        // Only timestamp-free versions can use the native v2/32 encoding.
+        if(encoding == validation::LabEncoding::regtest_v2 &&
+           HopiumHasTxTime(transaction.version)) return fail(Result::malformed);
         if(!tx::charge(budget.used,count,budget.cost_per_protected_input,budget.limit))
             return fail(Result::over_budget);
         std::vector<tx::Prevout> inputs;

@@ -778,6 +778,7 @@ public:
         LOCK(chainman().GetMutex());
         return GetPruneHeight(chainman().m_blockman, chainman().ActiveChain());
     }
+    ChainstateManager* localChainstateManager() override { return m_node.chainman.get(); }
     bool isReadyToBroadcast() override { return !chainman().m_blockman.LoadingBlocks() && !isInitialBlockDownload(); }
     bool isInitialBlockDownload() override
     {
@@ -849,7 +850,8 @@ public:
                 [&](CMutableTransaction& tx) { return !manager.m_interrupt && sign_input(tx, principal, parent_id); },
                 [&](const uint256& digest, std::vector<unsigned char>& sig) {
                     return !manager.m_interrupt && sign_block(digest, parent_id, sig);
-                });
+                },
+                [&](CBlock& block) { manager.GenerateCoinbaseCommitment(block, tip); });
             if (!candidate) return "no-valid-candidate";
             if (manager.m_interrupt || shutdownRequested()) return "cancelled";
             // Full contextual and ConnectBlock dry-run using a disposable UTXO view.

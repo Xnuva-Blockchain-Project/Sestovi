@@ -73,7 +73,7 @@ static void DisableAllVersionBits(Consensus::Params& consensus)
 class CSestoviParams final : public CChainParams
 {
 public:
-    explicit CSestoviParams(ChainType chain)
+    explicit CSestoviParams(ChainType chain, int shield_test_height = std::numeric_limits<int>::max())
     {
         const bool main = chain == ChainType::MAIN;
         const bool reg = chain == ChainType::REGTEST;
@@ -93,6 +93,13 @@ public:
         consensus.BIP66Height = std::numeric_limits<int>::max();
         consensus.CSVHeight = std::numeric_limits<int>::max();
         consensus.SegwitHeight = std::numeric_limits<int>::max();
+        // Explicit regtest-only qualification, never a production activation override.
+        if (shield_test_height != std::numeric_limits<int>::max()) {
+            if (!reg || shield_test_height <= 0 || shield_test_height >= 1000)
+                throw std::invalid_argument("Sestovi Shield test height must be on isolated regtest, 1..999");
+            consensus.SegwitHeight = shield_test_height;
+            consensus.quantumshield_activation_height = shield_test_height;
+        }
         consensus.MinBIP9WarningHeight = std::numeric_limits<int>::max();
         DisableAllVersionBits(consensus);
         // Do not inherit Aurzola's activation height or seed epoch.
@@ -166,8 +173,9 @@ public:
             base58Prefixes[EXT_SECRET_KEY] = {0x04,0x35,0x83,0x94};
         }
         // CashAddr is not Bech32. Preserve the legacy HRP in its own field.
-        // Bech32 and modern address policy remain a separate native review.
-        bech32_hrp.clear();
+        // Main/test native address namespaces remain unassigned pending owner review.
+        // The explicit regtest-only witness namespace is distinct from Zeus CashAddr.
+        bech32_hrp = reg && consensus.QuantumShieldActiveAt(shield_test_height) ? "sezqrt" : "";
         m_hopium_cashaddr_prefix = main ? "zeus" : reg ? "zusreg" : "zustest";
         fDefaultConsistencyChecks = reg;
         m_is_mockable_chain = reg;
@@ -199,9 +207,12 @@ std::unique_ptr<const CChainParams> CChainParams::SigNet(const SigNetOptions&)
     throw std::runtime_error("Signet is not a TAO Revival network");
 }
 
-std::unique_ptr<const CChainParams> CChainParams::RegTest(const RegTestOptions&)
+std::unique_ptr<const CChainParams> CChainParams::RegTest(const RegTestOptions& options)
 {
-    return std::make_unique<const CSestoviParams>(ChainType::REGTEST);
+    const auto it = options.activation_heights.find(Consensus::DEPLOYMENT_SEGWIT);
+    const int height = it == options.activation_heights.end() ?
+        std::numeric_limits<int>::max() : it->second;
+    return std::make_unique<const CSestoviParams>(ChainType::REGTEST, height);
 }
 
 std::vector<int> CChainParams::GetAvailableSnapshotHeights() const

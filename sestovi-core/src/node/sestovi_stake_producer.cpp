@@ -20,7 +20,8 @@ std::optional<CBlock> BuildSignedStakeCandidate(
     const Consensus::Params& params, int32_t block_version, uint32_t time,
     const COutPoint& kernel, const CPubKey& pubkey,
     const asveru::consensus::StakeOriginReader& origin,
-    const InputSigner& sign_input, const BlockSigner& sign_block)
+    const InputSigner& sign_input, const BlockSigner& sign_block,
+    const WitnessCommitmentBuilder& witness_commitment)
 {
     AssertLockHeld(::cs_main);
     if (parent.nHeight < 0 || parent.nHeight == std::numeric_limits<int>::max() ||
@@ -66,6 +67,11 @@ std::optional<CBlock> BuildSignedStakeCandidate(
     block.nNonce = 0;
     block.vtx.push_back(MakeTransactionRef(std::move(coinbase)));
     block.vtx.push_back(MakeTransactionRef(std::move(*stake)));
+    // Commit witness before signing the block. Historical coinbase remains unchanged.
+    if (params.QuantumShieldActiveAt(height)) {
+        if (!witness_commitment) return {};
+        witness_commitment(block);
+    }
     TxValidationState cb_state, stake_state;
     if (!CheckTransaction(*block.vtx[0], cb_state) ||
         !CheckTransaction(*block.vtx[1], stake_state)) return {};

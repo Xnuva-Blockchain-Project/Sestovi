@@ -74,6 +74,7 @@ private:
     uint64_t nBlockWeight;
     uint64_t nBlockTx;
     uint64_t nBlockSigOpsCost;
+    std::uint64_t m_quantumshield_work{0};
     CAmount nFees;
 
     // Chain context for the block

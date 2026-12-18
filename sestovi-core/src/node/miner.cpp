@@ -4,6 +4,9 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <node/miner.h>
+#ifdef AURZOLA_ENABLE_QUANTUMSHIELD
+#include <node/profundus_adapter.h>
+#endif
 #include <aurzola/recovery.h>
 #include <chain_identity_security.h>
 
@@ -127,6 +130,7 @@ void BlockAssembler::resetBlock()
     // These counters do not include coinbase tx
     nBlockTx = 0;
     nFees = 0;
+    m_quantumshield_work = 0;
 }
 
 std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock()
@@ -275,7 +279,7 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock()
     UpdateTime(pblock, chainparams.GetConsensus(), pindexPrev);
     pblock->nNonce         = 0;
 
-    if (m_options.test_block_validity) {
+    if (m_options.test_block_validity || chainparams.GetConsensus().QuantumShieldActiveAt(nHeight)) {
         // if nHeight <= 16, and include_dummy_extranonce=false this will fail due to bad-cb-length.
         if (BlockValidationState state{TestBlockValidity(m_chainstate, *pblock, /*check_pow=*/false, /*check_merkle_root=*/false)}; !state.IsValid()) {
             throw std::runtime_error(strprintf("TestBlockValidity failed: %s", state.ToString()));
@@ -360,8 +364,29 @@ void BlockAssembler::addChunks()
             chunk_sig_ops += tx.get().GetSigOpCost();
         }
 
+        std::optional<std::uint64_t> candidate_work{m_quantumshield_work};
+#ifdef AURZOLA_ENABLE_QUANTUMSHIELD
+        if (chainparams.GetConsensus().QuantumShieldActiveAt(nHeight)) {
+            CCoinsViewMemPool view(&m_chainstate.CoinsTip(), *m_mempool);
+            std::uint64_t count = 0;
+            bool missing = false;
+            for (const auto& entry : selected_transactions) {
+                for (const auto& input : entry.get().GetTx().vin) {
+                    const auto coin = view.GetCoin(input.prevout);
+                    if (!coin || coin->IsSpent()) { missing = true; break; }
+                    const auto& script = coin->out.scriptPubKey;
+                    if (profundus::validation::protected_script({script.data(), script.size()},
+                        profundus::validation::LabEncoding::regtest_v2)) ++count;
+                }
+                if (missing) break;
+            }
+            if (missing) candidate_work.reset();
+            else candidate_work = profundus::tx::charge(m_quantumshield_work, count, 1,
+                Consensus::Params::QUANTUMSHIELD_PROTECTED_INPUT_LIMIT);
+        }
+#endif
         // Check to see if this chunk will fit.
-        if (!TestChunkBlockLimits(chunk_feerate, chunk_sig_ops) || !TestChunkTransactions(selected_transactions)) {
+        if (!candidate_work || !TestChunkBlockLimits(chunk_feerate, chunk_sig_ops) || !TestChunkTransactions(selected_transactions)) {
             // This chunk won't fit, so we skip it and will try the next best one.
             m_mempool->SkipBuilderChunk();
             ++nConsecutiveFailed;
@@ -373,6 +398,7 @@ void BlockAssembler::addChunks()
             }
         } else {
             m_mempool->IncludeBuilderChunk();
+            m_quantumshield_work = *candidate_work;
 
             // This chunk will fit, so add it to the block.
             nConsecutiveFailed = 0;

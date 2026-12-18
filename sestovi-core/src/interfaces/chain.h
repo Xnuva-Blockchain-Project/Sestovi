@@ -27,6 +27,7 @@ class CBlockUndo;
 class CFeeRate;
 class CRPCCommand;
 class CScheduler;
+class ChainstateManager;
 class Coin;
 class CPubKey;
 class uint256;
@@ -287,6 +288,9 @@ public:
 
     //! Check if the node is ready to broadcast transactions.
     virtual bool isReadyToBroadcast() = 0;
+
+    //! Local in-process native custody only; remote interfaces default unavailable.
+    virtual ChainstateManager* localChainstateManager() { return nullptr; }
 
     //! Check if in IBD.
     virtual bool isInitialBlockDownload() = 0;

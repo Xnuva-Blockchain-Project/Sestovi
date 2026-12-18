@@ -7,7 +7,10 @@
 #include <uint256.h>
 
 class CCoinsViewCache;
+class ChainstateManager;
+namespace wallet { class CWallet; }
 #include <ios>
+#include <set>
 #include <utility>
 
 namespace profundus::wallet_lab {
@@ -69,4 +72,37 @@ struct SpendPreview {
     ::wallet::DatabaseBatch& batch,const CTransaction& unsigned_tx,
     const CCoinsViewCache& coins,const uint256& genesis,int spend_height,
     const SpendPreview& approved,CAmount max_fee,tx::Bytes wrapping_key) noexcept;
+}
+
+namespace profundus::wallet_native {
+// Single atomic record in the native encrypted wallet database. No
+// plaintext private keys, independent sidecar, or automatic address issuance.
+inline constexpr const char* RECORD_TYPE = "profundus-native-key-v1";
+struct CustodyRecord {
+    std::uint32_t version{1};
+    std::array<unsigned char,48> wrapped_key{};
+    wallet::Envelope envelope{};
+    template<typename Stream> void Serialize(Stream& s) const {
+        s << version << wrapped_key << envelope;
+    }
+    template<typename Stream> void Unserialize(Stream& s) {
+        s >> version >> wrapped_key >> envelope;
+        if(version != 1 || !s.empty()) throw std::ios_base::failure("invalid native protected key record");
+    }
+};
+[[nodiscard]] bool CheckCustodyRecords(::wallet::DatabaseBatch& batch, bool expected,
+    const uint256* genesis=nullptr, std::set<CScript>* scripts=nullptr) noexcept;
+// Internal custody primitives only. No funding, address publication or
+// automatic migration before native ownership and recovery qualification.
+[[nodiscard]] std::optional<wallet::PublicPair> CreateCustodyRecord(
+    ChainstateManager& manager, ::wallet::CWallet& owner) noexcept;
+[[nodiscard]] std::optional<wallet::PublicPair> RecoverCustodyRecord(
+    ChainstateManager& manager, ::wallet::CWallet& owner, const tx::Digest& commitment) noexcept;
+// Internal explicit-approval signing path; no automatic coin selection or broadcast.
+[[nodiscard]] std::optional<wallet_lab::SpendPreview> PreviewProtectedSpend(
+    ChainstateManager& manager, ::wallet::CWallet& owner,
+    const CTransaction& unsigned_tx, const tx::Digest& commitment) noexcept;
+[[nodiscard]] std::optional<CMutableTransaction> SignProtectedSpend(
+    ChainstateManager& manager, ::wallet::CWallet& owner, const CTransaction& unsigned_tx,
+    const wallet_lab::SpendPreview& approved, CAmount max_fee) noexcept;
 }

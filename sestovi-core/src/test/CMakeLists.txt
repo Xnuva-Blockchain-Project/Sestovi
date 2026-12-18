@@ -176,7 +176,7 @@ target_link_libraries(test_bitcoin
 )
 
 if(AURZOLA_ENABLE_QUANTUMSHIELD AND ENABLE_WALLET)
-  target_sources(test_bitcoin PRIVATE profundus_adapter_tests.cpp ${PROJECT_SOURCE_DIR}/src/wallet/profundus_records.cpp)
+  target_sources(test_bitcoin PRIVATE profundus_adapter_tests.cpp)
   target_link_libraries(test_bitcoin profundus_validation profundus_wallet_keys OpenSSL::Crypto)
   # Linux/GNU-compatible linker qualification only; never applied to a node
   # or wallet executable. Off by default for ordinary test builds.

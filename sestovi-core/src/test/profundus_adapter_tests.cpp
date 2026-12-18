@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include <node/profundus_adapter.h>
+#include <kernel/chainparams.h>
+#include <key_io.h>
+#include <bech32.h>
+#include <util/strencodings.h>
 #include <wallet_keys.hpp>
 #include <wallet/sqlite.h>
 #include <wallet/crypter.h>
@@ -53,6 +57,58 @@ extern "C" int __wrap_EVP_PKEY_fromdata(EVP_PKEY_CTX* ctx,EVP_PKEY** key,int sel
 #endif
 
 BOOST_FIXTURE_TEST_SUITE(profundus_adapter_tests, BasicTestingSetup)
+BOOST_AUTO_TEST_CASE(sestovi_native_shield_boundary_and_timestamp)
+{
+    // Default production and test identities retain historical consensus.
+    for (const auto chain : {ChainType::MAIN, ChainType::TESTNET, ChainType::REGTEST}) {
+        const auto params = chain == ChainType::MAIN ? CChainParams::Main() :
+            chain == ChainType::TESTNET ? CChainParams::TestNet() : CChainParams::RegTest({});
+        BOOST_CHECK_EQUAL(params->GetConsensus().SegwitHeight, std::numeric_limits<int>::max());
+        BOOST_CHECK(!params->GetConsensus().QuantumShieldActiveAt(31319));
+        BOOST_CHECK(params->Bech32HRP().empty());
+    }
+    CChainParams::RegTestOptions options;
+    options.activation_heights.emplace(Consensus::DEPLOYMENT_SEGWIT, 101);
+    const auto reg = CChainParams::RegTest(options);
+    const auto& consensus = reg->GetConsensus();
+    BOOST_CHECK_EQUAL(consensus.SegwitHeight, 101);
+    BOOST_CHECK(!consensus.QuantumShieldActiveAt(100));
+    BOOST_CHECK(consensus.QuantumShieldActiveAt(101));
+    BOOST_CHECK(consensus.QuantumShieldActiveAt(102));
+    BOOST_CHECK_EQUAL(Consensus::Params::QUANTUMSHIELD_PROTECTED_INPUT_LIMIT, 32U);
+    BOOST_CHECK_EQUAL(reg->Bech32HRP(), "sezqrt");
+
+    std::vector<unsigned char> commitment(32, 17);
+    std::vector<unsigned char> encoded{2};
+    ConvertBits<8,5,true>([&](unsigned char v) { encoded.push_back(v); },
+        commitment.begin(), commitment.end());
+    const auto address = bech32::Encode(bech32::Encoding::BECH32M, reg->Bech32HRP(), encoded);
+    BOOST_CHECK(IsValidDestinationString(address, *reg));
+    BOOST_CHECK(!IsValidDestinationString(address, *CChainParams::Main()));
+    BOOST_CHECK(!IsValidDestinationString(address, *CChainParams::RegTest({})));
+
+    // The shared authorization transcript lacks historical version-1 nTime.
+    // Even with a real exact native commitment, reject before signature work.
+    CCoinsView base;
+    CCoinsViewCache coins(&base);
+    coins.SetBestBlock(consensus.hashGenesisBlock);
+    const COutPoint point(Txid::FromUint256(uint256{42}), 0);
+    CScript program;
+    program << OP_2 << commitment;
+    coins.AddCoin(point, Coin{CTxOut{10000, program}, 2, false}, false);
+    CMutableTransaction tx;
+    tx.version = 1;
+    tx.nTime = 1738936416;
+    tx.vin.emplace_back(point);
+    tx.vout.emplace_back(9000, CScript{OP_TRUE});
+    using namespace profundus;
+    const auto outcome = core_adapter::CheckCandidate(CTransaction(tx), coins,
+        consensus.hashGenesisBlock, true, {0,1,32}, nullptr, nullptr, nullptr,
+        validation::LabEncoding::regtest_v2);
+    BOOST_CHECK(outcome.result == validation::Result::malformed);
+    BOOST_CHECK_EQUAL(outcome.charged, 0U);
+}
+
 BOOST_AUTO_TEST_CASE(native_coins_view_recovery_and_spend)
 {
     using namespace profundus;

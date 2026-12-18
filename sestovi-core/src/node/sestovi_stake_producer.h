@@ -8,6 +8,7 @@ class ChainstateManager;
 namespace sestovi::producer {
 using InputSigner = std::function<bool(CMutableTransaction&)>;
 using BlockSigner = std::function<bool(const uint256&, std::vector<unsigned char>&)>;
+using WitnessCommitmentBuilder = std::function<void(CBlock&)>;
 // Evidence-only single-input, empty-mempool candidate construction. Call with
 // cs_main held, a current authenticated parent view and wallet-owned signers.
 // Never publishes, submits, or changes chainstate.
@@ -16,7 +17,8 @@ std::optional<CBlock> BuildSignedStakeCandidate(
     const Consensus::Params& params, int32_t block_version, uint32_t time,
     const COutPoint& kernel, const CPubKey& pubkey,
     const asveru::consensus::StakeOriginReader& origin,
-    const InputSigner& sign_input, const BlockSigner& sign_block)
+    const InputSigner& sign_input, const BlockSigner& sign_block,
+    const WitnessCommitmentBuilder& witness_commitment = {})
     EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
 // Future local admission entry point; never called by validation-only controls.
 // Both callbacks must be nonblocking readiness checks safe under
