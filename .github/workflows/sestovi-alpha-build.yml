@@ -5,8 +5,9 @@ on:
       platform:
         description: Production distribution build (Ubuntu #24 is retained)
         type: choice
-        default: windows-and-macos
+        default: macos-arm64
         options:
+          - macos-arm64
           - windows-and-macos
 permissions:
   contents: read
@@ -14,14 +15,7 @@ jobs:
   build:
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - platform: windows-x86_64
-            runner: ubuntu-24.04
-            host: x86_64-w64-mingw32
-          - platform: macos-arm64
-            runner: macos-15
-            host: arm64-apple-darwin
+      matrix: ${{ fromJSON(inputs.platform == 'windows-and-macos' && '{"include":[{"platform":"windows-x86_64","runner":"ubuntu-24.04","host":"x86_64-w64-mingw32"},{"platform":"macos-arm64","runner":"macos-15","host":"arm64-apple-darwin"}]}' || '{"include":[{"platform":"macos-arm64","runner":"macos-15","host":"arm64-apple-darwin"}]}') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 350
     defaults:
@@ -303,6 +297,7 @@ jobs:
 
   windows-native-smoke:
     needs: build
+    if: inputs.platform == 'windows-and-macos'
     runs-on: windows-2025
     timeout-minutes: 15
     permissions:
