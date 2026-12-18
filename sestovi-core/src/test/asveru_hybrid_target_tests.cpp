@@ -3,6 +3,8 @@
 #include <consensus/asveru_stake_validation.h>
 #include <streams.h>
 #include <hash.h>
+#include <kernel/chainparams.h>
+#include <node/miner.h>
 #include <boost/test/unit_test.hpp>
 #include <array>
 #include <optional>
@@ -72,6 +74,35 @@ BOOST_AUTO_TEST_CASE(historical_mixed_ancestry)
     BOOST_CHECK(!policy.v3(1739371453));
     BOOST_CHECK(policy.v3(1739371454));
 }
+BOOST_AUTO_TEST_CASE(sestovi_work_template_uses_hybrid_ancestry)
+{
+    LOCK(cs_main);
+    const auto chainparams = CChainParams::Main();
+    const auto& params = chainparams->GetConsensus();
+    std::array<CBlockIndex, 5> chain;
+    for (size_t i = 0; i < chain.size(); ++i) {
+        auto& entry = chain[i];
+        entry.nHeight = static_cast<int>(i);
+        entry.nTime = 1738937000U + static_cast<uint32_t>((i / 2) * 300 + (i % 2) * 30);
+        entry.nBits = i % 2 ? 0x1d00ffffU : 0x1c0fffffU;
+        entry.nStatus = BLOCK_VALID_TRANSACTIONS | BLOCK_ASVERU_PROOF_KNOWN;
+        if (i && i % 2 == 0) entry.nStatus |= BLOCK_ASVERU_PROOF_STAKE;
+        if (i) entry.pprev = &chain[i - 1];
+    }
+    const auto expected = next_hybrid_target(&chain.back(), ProofKind::work,
+        native_policy(params), indexed_proof);
+    BOOST_REQUIRE(expected);
+    BOOST_CHECK_NE(*expected, chain.back().nBits);
+    CBlockHeader candidate;
+    candidate.nBits = chain.back().nBits;
+    candidate.nTime = chain.back().nTime;
+    node::UpdateTime(&candidate, params, &chain.back());
+    BOOST_CHECK_EQUAL(candidate.nBits, *expected);
+    BOOST_CHECK_GT(candidate.GetBlockTime(), chain.back().GetSestoviPastTimeLimit());
+    chain.back().nStatus &= ~BLOCK_ASVERU_PROOF_KNOWN;
+    BOOST_CHECK_THROW(node::UpdateTime(&candidate, params, &chain.back()), std::runtime_error);
+}
+
 BOOST_AUTO_TEST_CASE(native_index_metadata_and_modifier)
 {
     LOCK(cs_main);

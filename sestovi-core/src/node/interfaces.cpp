@@ -786,7 +786,8 @@ public:
     bool shutdownRequested() override { return ShutdownRequested(m_node); }
     bool sestoviStakeSubmissionEnabled() const override
     {
-        return aurzola::security::MAINNET_CHAIN_IDENTITY_POLICY.production_block_creation_enabled;
+        return m_node.chainman && m_node.chainman->GetParams().GetChainType() == ChainType::MAIN &&
+            aurzola::security::MAINNET_CHAIN_IDENTITY_POLICY.production_block_creation_enabled;
     }
     std::string checkLocalSestoviStake(const COutPoint& kernel, const CPubKey& pubkey,
         const SestoviInputSigner& sign_input, const SestoviBlockSigner& sign_block,
@@ -798,7 +799,7 @@ public:
         const auto peer_ready = [&] {
             return !shutdownRequested() && m_node.connman && m_node.connman->TryHasFullyConnectedPeer();
         };
-        if (submit_guard && !aurzola::security::MAINNET_CHAIN_IDENTITY_POLICY.production_block_creation_enabled)
+        if (submit_guard && !sestoviStakeSubmissionEnabled())
             return "canonical-policy-closed";
         std::optional<CBlock> candidate;
         {
@@ -824,7 +825,8 @@ public:
             const auto time = static_cast<uint32_t>(now) & ~params.asveru_stake_timestamp_mask;
             if (int64_t{time} <= tip->GetSestoviPastTimeLimit()) return "awaiting-next-slot";
             const auto parent_id = tip->GetBlockHash();
-            if (submit_guard && (!submit_guard(parent_id) ||
+            if (submit_guard && (tip->GetBlockTime() < now - 2 * 60 * 60 ||
+                !submit_guard(parent_id) ||
                 !aurzola::security::CanCreateProductionBlock(
                     aurzola::security::MAINNET_CHAIN_IDENTITY_POLICY, tip,
                     manager.IsInitialBlockDownload(), peer_ready()))) return "admission-not-ready";

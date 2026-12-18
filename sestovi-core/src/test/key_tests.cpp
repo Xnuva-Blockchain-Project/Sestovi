@@ -24,14 +24,14 @@
 using namespace util::hex_literals;
 using util::ToString;
 
-static const std::string strSecret1 = "6Q75kaUxijrHzczhy1njQgTPNVYrBEwMFmEJcfysUPUWoNwtn1E";
-static const std::string strSecret2 = "6RLdUPfGrxKYUKTDJAc4xnoGF8sJXZZZQTKU4iyYp7V2EjrYzao";
-static const std::string strSecret1C = "QpyqyLnQwE8a1KshpEUrBX9Tjs1a4CWtQADikT41mtCSXQBtyq8x";
-static const std::string strSecret2C = "QvRdyu1w1VAquaShGmPnVF9CHPj2Mtii2XAWTSGbQwcgTTWsAq3Z";
-static const std::string addr1 = "F5kMK3c1DDKGr83B8qDQoU8AAt6XHJFDg9";
-static const std::string addr2 = "EvaUYvD3VjqLoN3q1R2B4jtoSQz2QTwrDv";
-static const std::string addr1C = "F4HpLW1g6Ww7Tw2r8nmtmqt4FgBJKLV3bq";
-static const std::string addr2C = "EsvEVz799LHJo1uUAgDYkcES5XDDhpvVxD";
+static const std::string strSecret1 = "7yU53UaTmjdwLBJraFxhEkdnQrVbjLYWEoZN5iK1CBnjzdNgkMC";
+static const std::string strSecret2 = "7zhcmHkmux7BosmMuQn2nryfHVp45fAiPVeXXmJgXuoFRxQeVc1";
+static const std::string strSecret1C = "XnEUqvihATC2oeVooo2pbhbMSHTEHsG43vVr3oLTrNctkxXqAT6N";
+static const std::string strSecret2C = "XsgGrUxDEiEJhu4oGKwkuRb5ypAgbZTsgHSdknZ3VS38h1mfLxJV";
+static const std::string addr1 = "ZbJ6c3KFsWdaU4TAG8Y57EeM85wuwUQfuM";
+static const std::string addr2 = "ZS8DquvJA39eRJTp8iLqNWQzPcqR7tJ46d";
+static const std::string addr1C = "ZZqZdVivkpFR5sSqG66Z5cQFCt2h4EgQWJ";
+static const std::string addr2C = "ZPTynypPodbcQxKTHyYD4Nkd2j4cLR2rBa";
 
 static const std::string strAddressBad = "1HV9Lc3sNHZxwj4Zk6fB38tEmBryq2cBiF";
 
@@ -41,13 +41,13 @@ BOOST_FIXTURE_TEST_SUITE(key_tests, BasicTestingSetup)
 BOOST_AUTO_TEST_CASE(key_test1)
 {
     CKey key1  = DecodeSecret(strSecret1);
-    BOOST_CHECK(key1.IsValid() && !key1.IsCompressed());
+    BOOST_REQUIRE(key1.IsValid() && !key1.IsCompressed());
     CKey key2  = DecodeSecret(strSecret2);
-    BOOST_CHECK(key2.IsValid() && !key2.IsCompressed());
+    BOOST_REQUIRE(key2.IsValid() && !key2.IsCompressed());
     CKey key1C = DecodeSecret(strSecret1C);
-    BOOST_CHECK(key1C.IsValid() && key1C.IsCompressed());
+    BOOST_REQUIRE(key1C.IsValid() && key1C.IsCompressed());
     CKey key2C = DecodeSecret(strSecret2C);
-    BOOST_CHECK(key2C.IsValid() && key2C.IsCompressed());
+    BOOST_REQUIRE(key2C.IsValid() && key2C.IsCompressed());
     CKey bad_key = DecodeSecret(strAddressBad);
     BOOST_CHECK(!bad_key.IsValid());
 
@@ -389,6 +389,79 @@ BOOST_AUTO_TEST_CASE(key_schnorr_tweak_smoke_test)
     BOOST_CHECK_EQUAL(tweak_old, tweak_new);
 
     secp256k1_context_destroy(secp256k1_context_sign);
+}
+
+BOOST_AUTO_TEST_CASE(historical_short_form_private_key)
+{
+    // Synthetic scalar 1; never use production wallet keys in tests.
+    CPrivKey der{0x30, 0x25, 0x02, 0x01, 0x01, 0x04, 0x20};
+    der.resize(39, 0);
+    der.back() = 1;
+
+    for (bool compressed : {false, true}) {
+        CKey expected;
+        expected.Set(der.begin() + 7, der.end(), compressed);
+        BOOST_REQUIRE(expected.IsValid());
+
+        const CPubKey pubkey = expected.GetPubKey();
+
+        CKey restored;
+        BOOST_REQUIRE(restored.Load(der, pubkey, false));
+        BOOST_CHECK(restored.GetPubKey() == pubkey);
+
+        BOOST_REQUIRE(restored.Load(der, pubkey, true));
+        BOOST_CHECK(restored.GetPubKey() == pubkey);
+
+        // Existing modern long-form encoding must remain compatible.
+        BOOST_REQUIRE(restored.Load(
+            expected.GetPrivKey(), pubkey, false));
+
+        // Existing nonminimal long-form representation.
+        CPrivKey long_form = der;
+        long_form.insert(long_form.begin() + 1, 0x81);
+        BOOST_REQUIRE(restored.Load(long_form, pubkey, false));
+
+        CPrivKey other = der;
+        other.back() = 2;
+        CKey wrong;
+        wrong.Set(other.begin() + 7, other.end(), compressed);
+
+        // Reject valid scalars that do not match the stored public key.
+        BOOST_CHECK(!restored.Load(
+            der, wrong.GetPubKey(), false));
+        BOOST_CHECK(!restored.Load(
+            der, wrong.GetPubKey(), true));
+
+        CPrivKey invalid = der;
+        invalid.back() = 0;
+        BOOST_CHECK(!restored.Load(invalid, pubkey, false));
+
+        invalid = der;
+        for (size_t i = 7; i < invalid.size(); ++i) {
+            invalid[i] = 0xff;
+        }
+        BOOST_CHECK(!restored.Load(invalid, pubkey, false));
+
+        invalid = der;
+        invalid.pop_back();
+        BOOST_CHECK(!restored.Load(invalid, pubkey, false));
+
+        invalid = der;
+        invalid[1] = 0x24;
+        BOOST_CHECK(!restored.Load(invalid, pubkey, false));
+
+        invalid = der;
+        invalid[1] = 0x80;
+        BOOST_CHECK(!restored.Load(invalid, pubkey, false));
+
+        invalid = der;
+        invalid[4] = 0x02;
+        BOOST_CHECK(!restored.Load(invalid, pubkey, false));
+
+        invalid = der;
+        invalid[6] = 0x21;
+        BOOST_CHECK(!restored.Load(invalid, pubkey, false));
+    }
 }
 
 BOOST_AUTO_TEST_SUITE_END()

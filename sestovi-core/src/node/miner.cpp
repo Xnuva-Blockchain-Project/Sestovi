@@ -13,6 +13,7 @@
 #include <common/args.h>
 #include <consensus/amount.h>
 #include <consensus/consensus.h>
+#include <consensus/asveru_hybrid_target.h>
 #include <consensus/merkle.h>
 #include <consensus/tx_verify.h>
 #include <consensus/validation.h>
@@ -51,17 +52,24 @@ int64_t GetMinimumTime(const CBlockIndex* pindexPrev, const int64_t difficulty_a
 int64_t UpdateTime(CBlockHeader* pblock, const Consensus::Params& consensusParams, const CBlockIndex* pindexPrev)
 {
     int64_t nOldTime = pblock->nTime;
-    int64_t nNewTime{std::max<int64_t>(GetMinimumTime(pindexPrev, consensusParams.DifficultyAdjustmentInterval()),
+    const auto minimum = std::max(GetMinimumTime(pindexPrev, consensusParams.DifficultyAdjustmentInterval()),
+                                  pindexPrev->GetSestoviPastTimeLimit() + 1);
+    int64_t nNewTime{std::max<int64_t>(minimum,
                                        TicksSinceEpoch<std::chrono::seconds>(NodeClock::now()))};
 
     if (nOldTime < nNewTime) {
         pblock->nTime = nNewTime;
     }
 
-    // Updating time can change work required on testnet:
-    if (consensusParams.fPowAllowMinDifficultyBlocks) {
-        pblock->nBits = GetNextWorkRequired(pindexPrev, pblock, consensusParams);
-    }
+    // Use the same authenticated proof-specific ancestry as the full-block validator.
+    // A PoW-only retarget is not valid after a stake block.
+    AssertLockHeld(cs_main);
+    const auto target = asveru::consensus::next_hybrid_target(
+        pindexPrev, asveru::consensus::ProofKind::work,
+        asveru::consensus::native_policy(consensusParams),
+        asveru::consensus::indexed_proof);
+    if (!target) throw std::runtime_error("Sestovi: unresolved mining target ancestry");
+    pblock->nBits = *target;
 
     return nNewTime - nOldTime;
 }
@@ -143,6 +151,8 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock()
         const bool has_peer = m_options.has_mining_peer && m_options.has_mining_peer();
         const bool loading = chainman.m_blockman.LoadingBlocks();
         const bool normal_ready = !loading && pindexPrev &&
+            pindexPrev->IsValid(BLOCK_VALID_SCRIPTS) &&
+            pindexPrev->GetBlockTime() >= GetTime() - 2 * 60 * 60 &&
             pindexPrev == chainman.m_best_header &&
             aurzola::security::CanCreateProductionBlock(
                 aurzola::security::MAINNET_CHAIN_IDENTITY_POLICY, pindexPrev,
@@ -152,13 +162,19 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock()
             aurzola::security::MAINNET_STALE_TIP_RECOVERY, pindexPrev,
             chainman.m_best_header, loading, has_peer,
             m_options.allow_stale_tip_recovery, GetTime());
-        if (chainparams.GetChainType() != ChainType::MAIN ||
-            (!normal_ready && !recovery_ready)) {
-            throw std::runtime_error("Aurzola: block production disabled pending canonical chain verification");
+        if (chainparams.GetChainType() != ChainType::MAIN) {
+            throw std::runtime_error("Sestovi: production block creation unsupported on this network");
+        }
+        if (!normal_ready && !recovery_ready) {
+            throw BlockTemplateNotReady("Sestovi: canonical historical chain evidence required for production block creation");
         }
     }
     assert(pindexPrev != nullptr);
     nHeight = pindexPrev->nHeight + 1;
+    // The historical full-block validator rejects PoW after this endpoint.
+    if (nHeight > chainparams.GetConsensus().asveru_last_pow_height) {
+        throw std::runtime_error("Sestovi: historical proof-of-work endpoint reached");
+    }
 
     const bool recovery_activation =
         aurzola::recovery::IsActivation(
@@ -257,7 +273,6 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock()
     // Fill in header
     pblock->hashPrevBlock  = pindexPrev->GetBlockHash();
     UpdateTime(pblock, chainparams.GetConsensus(), pindexPrev);
-    pblock->nBits          = GetNextWorkRequired(pindexPrev, pblock, chainparams.GetConsensus());
     pblock->nNonce         = 0;
 
     if (m_options.test_block_validity) {

@@ -17,6 +17,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 
 #include <boost/multi_index/identity.hpp>
 #include <boost/multi_index/indexed_by.hpp>
@@ -55,6 +56,11 @@ struct CBlockTemplate
      * miner code.
      */
     CoinbaseTx m_coinbase_tx;
+};
+
+// Native CPU acquisition retries only readiness loss; other errors stay fatal.
+struct BlockTemplateNotReady : std::runtime_error {
+    using std::runtime_error::runtime_error;
 };
 
 /** Generate a new block, without valid proof-of-work */

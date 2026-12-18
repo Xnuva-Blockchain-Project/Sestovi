@@ -4,6 +4,7 @@
 #include <chain_identity_security.h>
 #include <validation.h>
 #include <util/signalinterrupt.h>
+#include <util/time.h>
 #include <kernel/chainparams.h>
 #include <consensus/asveru_block_signature.h>
 #include <consensus/asveru_hybrid_target.h>
@@ -93,6 +94,7 @@ bool SubmitAuthenticatedStakeCandidate(
         const auto* tip = manager.ActiveChain().Tip();
         return !manager.m_interrupt && !manager.m_blockman.LoadingBlocks() &&
             tip && tip == manager.m_best_header && tip->IsValid(BLOCK_VALID_SCRIPTS) &&
+            tip->GetBlockTime() >= GetTime() - 2 * 60 * 60 &&
             tip->GetBlockHash() == block.hashPrevBlock && session_guard() &&
             aurzola::security::CanCreateProductionBlock(
                 aurzola::security::MAINNET_CHAIN_IDENTITY_POLICY, tip,

@@ -34,16 +34,16 @@
   <string>????</string>
 
   <key>CFBundleExecutable</key>
-  <string>Aurzola-Qt</string>
+  <string>sestovi-qt</string>
 
   <key>CFBundleName</key>
-  <string>Aurzola-Qt</string>
+  <string>Sestovi-Qt</string>
 
   <key>LSHasLocalizedDisplayName</key>
   <true/>
 
   <key>CFBundleIdentifier</key>
-  <string>org.xnuva.aurzola</string>
+  <string>org.xnuva.sestovi</string>
 
   <key>CFBundleURLTypes</key>
   <array>
@@ -51,10 +51,10 @@
       <key>CFBundleTypeRole</key>
       <string>Editor</string>
       <key>CFBundleURLName</key>
-      <string>org.xnuva.aurzola.payment</string>
+      <string>org.xnuva.sestovi.payment</string>
       <key>CFBundleURLSchemes</key>
       <array>
-        <string>aurzola</string>
+        <string>sestovi</string>
       </array>
     </dict>
   </array>

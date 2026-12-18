@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include <node/cpu_mining.h>
+#include <node/miner.h>
 #include <chain.h>
 #include <common/args.h>
 #include <script/script.h>
@@ -105,6 +106,13 @@ BOOST_AUTO_TEST_CASE(accelerated_harder_target_reference_parity)
 BOOST_AUTO_TEST_SUITE_END()
 
 BOOST_FIXTURE_TEST_SUITE(native_mainnet_mining_gate_tests, TestingSetup)
+BOOST_AUTO_TEST_CASE(unready_template_has_distinct_retryable_error)
+{
+    node::BlockAssembler::Options options;
+    options.has_mining_peer=[] { return false; };
+    node::BlockAssembler assembler{m_node.chainman->ActiveChainstate(), m_node.mempool.get(), options};
+    BOOST_CHECK_THROW(assembler.CreateNewBlock(), node::BlockTemplateNotReady);
+}
 BOOST_AUTO_TEST_CASE(default_disabled_and_unsynchronised_rejected)
 {
     const CScript script=CScript()<<OP_TRUE;

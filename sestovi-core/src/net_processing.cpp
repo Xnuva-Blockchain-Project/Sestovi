@@ -4,6 +4,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <net_processing.h>
+#include <sestovi/headers_wire.h>
 #include <xnuva/resilience/network_policy.h>
 #include <xnuva/resilience/tip_observation.h>
 #include <xnuva/resilience/adaptive_profile.h>
@@ -3357,6 +3358,9 @@ void PeerManagerImpl::ProcessHeadersMessage(CNode& pfrom, Peer& peer,
             } else if (candidate && !peer.m_asveru_candidate) {
                 // A response may arrive before the per-peer request interval.
                 // Recover it through a subsequent locator request.
+                // The authenticated response completes the outstanding
+                // headers request even during the candidate cooldown.
+                peer.m_last_getheaders_timestamp = {};
                 peer.m_asveru_retry_pending = true;
             }
             return;
@@ -5235,8 +5239,7 @@ void PeerManagerImpl::ProcessMessage(Peer& peer, CNode& pfrom, const std::string
         }
         headers.resize(nCount);
         for (unsigned int n = 0; n < nCount; n++) {
-            vRecv >> headers[n];
-            ReadCompactSize(vRecv); // ignore tx count; assume it is 0.
+            ReadSestoviHeaderEntry(vRecv, headers[n]);
         }
 
         ProcessHeadersMessage(pfrom, peer, std::move(headers), /*via_compact_block=*/false);

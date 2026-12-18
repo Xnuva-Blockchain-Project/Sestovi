@@ -32,9 +32,9 @@ using namespace xnuva::mining;
 using namespace std::chrono_literals;
 using xnuva::consensus_pow::PoWAlgorithm;
 using Clock = std::chrono::steady_clock;
-const uint256 REGTEST_GENESIS{"ea1e2b682394b7d10fc4efcf1dc01d78abd886bd93f6809db52119e4c5af6000"};
+const uint256 REGTEST_GENESIS{"00000197072768a59596da0ad6579421bc820ad3a2a8056647705812f3bb4fb0"};
 
-const uint256 MAIN_GENESIS{"3371d05fac15f3aa5ceb494538e736ea3b9fcb5c78613ef57c0abe3205ac44a3"};
+const uint256 MAIN_GENESIS{"000007a830306520fa2efc02258706ec6bac5514f6396b9313df676ac498e8ee"};
 
 // No policy change to consensus; this is a local safety interlock.
 // Never hold cs_main while checking the connection manager.
@@ -127,7 +127,12 @@ public:
         };
         options.allow_stale_tip_recovery=context.args->GetBoolArg("-recoverstalemainnettip",false);
         ApplyArgsManOptions(*context.args,options);
-        auto t=BlockAssembler{chain.ActiveChainstate(),context.mempool.get(),options}.CreateNewBlock();
+        std::unique_ptr<CBlockTemplate> t;
+        try {
+            t=BlockAssembler{chain.ActiveChainstate(),context.mempool.get(),options}.CreateNewBlock();
+        } catch (const BlockTemplateNotReady&) {
+            return {}; // Lost readiness is no work, not a session fault.
+        }
         if (!t || stop.stop_requested() || chain.m_interrupt) return {};
         auto next=std::make_shared<Candidate>();
         next->block=t->block;

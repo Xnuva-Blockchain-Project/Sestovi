@@ -25,8 +25,9 @@ static secp256k1_context* secp256k1_context_sign = nullptr;
  * This parses a format loosely based on a DER encoding of the ECPrivateKey type from
  * section C.4 of SEC 1 <https://www.secg.org/sec1-v2.pdf>, with the following caveats:
  *
- * * The octet-length of the SEQUENCE must be encoded as 1 or 2 octets. It is not
- *   required to be encoded as one octet if it is less than 256, as DER would require.
+ * * The SEQUENCE length may use short-form DER or the existing
+ *   long-form encoding with one or two length octets.
+ *   Short-form records are bounded by their declared sequence length.
  * * The octet-length of the SEQUENCE must not be greater than the remaining
  *   length of the key encoding, but need not match it (i.e. the encoding may contain
  *   junk after the encoded SEQUENCE).
@@ -45,21 +46,39 @@ int ec_seckey_import_der(const secp256k1_context* ctx, unsigned char *out32, con
     }
     seckey++;
     /* sequence length constructor */
-    if (end - seckey < 1 || !(*seckey & 0x80u)) {
+    if (end - seckey < 1) {
         return 0;
     }
-    ptrdiff_t lenb = *seckey & ~0x80u; seckey++;
-    if (lenb < 1 || lenb > 2) {
-        return 0;
+
+    const bool short_form = !(*seckey & 0x80u);
+    ptrdiff_t len;
+
+    if (short_form) {
+        /* Historical OpenSSL wallets may use short-form DER. */
+        len = *seckey++;
+    } else {
+        ptrdiff_t lenb = *seckey & ~0x80u;
+        seckey++;
+        if (lenb < 1 || lenb > 2) {
+            return 0;
+        }
+        if (end - seckey < lenb) {
+            return 0;
+        }
+        len = seckey[lenb-1] |
+              (lenb > 1 ? seckey[lenb-2] << 8 : 0u);
+        seckey += lenb;
     }
-    if (end - seckey < lenb) {
-        return 0;
-    }
-    /* sequence length */
-    ptrdiff_t len = seckey[lenb-1] | (lenb > 1 ? seckey[lenb-2] << 8 : 0u);
-    seckey += lenb;
+
     if (end - seckey < len) {
         return 0;
+    }
+
+    /* Bound newly supported short-form records to their sequence.
+     * Preserve the existing long-form compatibility behaviour.
+     */
+    if (short_form) {
+        end = seckey + len;
     }
     /* sequence element 0: version number (=1) */
     if (end - seckey < 3 || seckey[0] != 0x02u || seckey[1] != 0x01u || seckey[2] != 0x01u) {
@@ -284,7 +303,9 @@ bool CKey::Load(const CPrivKey &seckey, const CPubKey &vchPubKey, bool fSkipChec
     }
     fCompressed = vchPubKey.IsCompressed();
 
-    if (fSkipCheck)
+    // Newly supported historical short-form keys must always
+    // be verified against their stored public key.
+    if (fSkipCheck && (seckey[1] & 0x80u))
         return true;
 
     return VerifyPubKey(vchPubKey);

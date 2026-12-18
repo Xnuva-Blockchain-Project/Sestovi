@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include <sestovi/headers_wire.h>
 #include <primitives/block.h>
 #include <primitives/transaction.h>
 #include <streams.h>
@@ -37,6 +38,25 @@ BOOST_AUTO_TEST_CASE(hopium_genesis_wire)
     BOOST_CHECK(decoded.vchBlockSig == block.vchBlockSig);
     BOOST_CHECK(decoded.GetHash() == block.GetHash());
 }
+// Canonical Zeus fixture; genesis hash independently derived from the legacy wire fields.
+BOOST_AUTO_TEST_CASE(zeus_genesis_wire)
+{
+    const auto bytes = ParseHex("010000000000000000000000000000000000000000000000000000000000000000000000b71230ec4d95df5e5d1f0280c0f07742591b32827c150aefba1c446501c7def44510a667ffff0f1e0e960e0001010000004510a667010000000000000000000000000000000000000000000000000000000000000000ffffffff4900012a455468652054656c6567726170682030362030322032303235204272697461696e20697320696e65786f7261626c792068656164696e6720666f722062616e6b727570746379ffffffff010000000000000000000000000000");
+    DataStream wire{bytes};
+    CBlock decoded;
+    wire >> TX_NO_WITNESS(decoded);
+    BOOST_REQUIRE(wire.empty());
+    BOOST_REQUIRE_EQUAL(decoded.vtx.size(), 1U);
+    BOOST_CHECK_EQUAL(decoded.GetHash().ToString(), "000007a830306520fa2efc02258706ec6bac5514f6396b9313df676ac498e8ee");
+    BOOST_CHECK_EQUAL(decoded.vtx[0]->GetHash().ToString(), "f4dec70165441cbaef0a157c82321b594277f0c080021f5d5edf954dec3012b7");
+    BOOST_CHECK_EQUAL(decoded.vtx[0]->nTime, 1738936389U);
+    BOOST_CHECK(decoded.IsProofOfWork());
+    DataStream out;
+    out << TX_NO_WITNESS(decoded);
+    const auto expected = std::as_bytes(std::span{bytes});
+    BOOST_CHECK(std::equal(out.begin(), out.end(), expected.begin(), expected.end()));
+}
+
 BOOST_AUTO_TEST_CASE(transaction_time_predicate)
 {
     BOOST_CHECK(HopiumHasTxTime(1));
@@ -56,4 +76,46 @@ BOOST_AUTO_TEST_CASE(transaction_time_predicate)
     BOOST_CHECK(id2 == tx.GetHash());
     BOOST_CHECK_EQUAL(CTransaction(tx).nTime, 0U);
 }
+
+BOOST_AUTO_TEST_CASE(zeus_headers_envelope)
+{
+    CBlockHeader first;
+    first.nVersion = 1;
+    first.nNonce = 12345;
+
+    CBlockHeader second = first;
+    second.hashPrevBlock = first.GetHash();
+    second.nNonce = 67890;
+
+    DataStream wire;
+    std::vector<CBlock> sent{
+        CBlock(first), CBlock(second)
+    };
+
+    wire << TX_NO_WITNESS(sent);
+
+    BOOST_REQUIRE_EQUAL(ReadCompactSize(wire), 2U);
+
+    CBlockHeader decoded_first;
+    CBlockHeader decoded_second;
+
+    ReadSestoviHeaderEntry(wire, decoded_first);
+    ReadSestoviHeaderEntry(wire, decoded_second);
+
+    BOOST_CHECK(wire.empty());
+    BOOST_CHECK(decoded_first.GetHash() == first.GetHash());
+    BOOST_CHECK(decoded_second.GetHash() == second.GetHash());
+    BOOST_CHECK(decoded_second.hashPrevBlock ==
+                decoded_first.GetHash());
+
+    DataStream truncated;
+    truncated << first;
+    WriteCompactSize(truncated, 0);
+
+    BOOST_CHECK_THROW(
+        ReadSestoviHeaderEntry(truncated, decoded_first),
+        std::ios_base::failure
+    );
+}
+
 BOOST_AUTO_TEST_SUITE_END()
