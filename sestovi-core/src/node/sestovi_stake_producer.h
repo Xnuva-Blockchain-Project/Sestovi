@@ -20,14 +20,23 @@ std::optional<CBlock> BuildSignedStakeCandidate(
     const InputSigner& sign_input, const BlockSigner& sign_block,
     const WitnessCommitmentBuilder& witness_commitment = {})
     EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
-// Future local admission entry point; never called by validation-only controls.
-// Both callbacks must be nonblocking readiness checks safe under
-// cs_main. Session checks wallet authorization and cancellation; peer_ready
-// checks current peer availability, not a stale bool captured at construction.
+// Regtest submission exists only in the explicitly compiled local qualification
+// profile, for the pinned Sestovi regtest identity. Mainnet uses its existing policy.
+bool IsLocalQualificationStakeRegtest(const ChainstateManager& manager);
+bool StakeSubmissionPolicyEnabled(const ChainstateManager& manager);
+// Caller holds cs_main; transport_ready means a real peer on mainnet or
+// explicit disabled transport in the local qualification regtest profile.
+bool StakeSubmissionPolicyReady(const ChainstateManager& manager,
+    const CBlockIndex* tip, bool initial_download, bool transport_ready)
+    EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
+// Local admission entry point; never called by validation-only controls.
+// Both callbacks must be nonblocking readiness checks safe under cs_main.
+// session_guard checks wallet authorization and cancellation; transport_ready
+// rechecks current transport readiness, never a stale bool.
 // Chainstate admission independently checks current parent and full validity.
 bool SubmitAuthenticatedStakeCandidate(
     ChainstateManager& manager, const CBlock& block,
     const std::function<bool()>& session_guard,
-    const std::function<bool()>& peer_ready)
+    const std::function<bool()>& transport_ready)
     LOCKS_EXCLUDED(::cs_main);
 }

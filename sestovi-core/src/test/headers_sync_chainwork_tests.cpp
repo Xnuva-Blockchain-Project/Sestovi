@@ -2,28 +2,22 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include <arith_uint256.h>
 #include <chain.h>
 #include <chainparams.h>
 #include <consensus/params.h>
 #include <headerssync.h>
 #include <net_processing.h>
 #include <pow.h>
-#include <tao/consensus/pow_algorithm.h>
-#include <tao/consensus/pow_seed_tracker.h>
-#include <tao/crypto/randomx.h>
 #include <test/util/common.h>
 #include <test/util/setup_common.h>
 #include <validation.h>
 
-#include <chrono>
 #include <future>
-#include <syncstream>
 #include <utility>
-#include <iostream>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <memory>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -57,43 +51,34 @@ using State = HeadersSyncState::State;
     } while (false)
 
 constexpr size_t TARGET_BLOCKS{15'000};
-constexpr arith_uint256 CHAIN_WORK{TARGET_BLOCKS * 2};
+// The synthetic easy header target supplies exactly two work units per header.
+constexpr uint32_t FIXTURE_BITS{0x207fffff};
+constexpr arith_uint256 ADDITIONAL_CHAIN_WORK{(TARGET_BLOCKS - 1) * 2};
 
 // Subtract MAX_HEADERS_RESULTS (2000 headers/message) + an arbitrary smaller
 // value (123) so our redownload buffer is well below the number of blocks
-// required to reach the CHAIN_WORK threshold, to behave similarly to mainnet.
+// required to reach the additional chainwork threshold, to behave similarly to mainnet.
 constexpr size_t REDOWNLOAD_BUFFER_SIZE{TARGET_BLOCKS - (MAX_HEADERS_RESULTS + 123)};
 constexpr size_t COMMITMENT_PERIOD{600}; // Somewhat close to mainnet.
 
 struct HeadersGeneratorSetup : public RegTestingSetup {
 
-    // Isolated consensus configuration for this
-    // large-scale header synchronisation fixture.
-    // Ordinary regtest and production parameters
-    // remain unchanged.
-    const Consensus::Params header_test_consensus{
-        [] {
-            Consensus::Params params{
-                Params().GetConsensus()
-            };
-
-            assert(
-                params.randomx_activation_height == 2);
-
-            assert(
-                params.randomx_seed_epoch_length == 16);
-
-            params.randomx_seed_epoch_length = 2048;
-
-            return params;
-        }()
-    };
+    // Local header-sync fixture only. Preserve the actual Sestovi genesis
+    // and its accumulated work, but use easy synthetic Scrypt headers.
+    // No runtime chainparams, activation schedule or RandomX qualification changes.
+    const Consensus::Params header_test_consensus{[] {
+        Consensus::Params params{Params().GetConsensus()};
+        params.randomx_activation_height = -1;
+        params.randomx_seed_epoch_length = 0;
+        params.powLimit = ArithToUint256(arith_uint256{}.SetCompact(FIXTURE_BITS));
+        params.fPowAllowMinDifficultyBlocks = true;
+        return params;
+    }()};
 
     const CBlock& genesis{Params().GenesisBlock()};
     CBlockIndex& chain_start{WITH_LOCK(::cs_main, return *Assert(m_node.chainman->m_blockman.LookupBlockIndex(genesis.GetHash())))};
 
     // Generate both independent chains concurrently.
-    // Each generation owns its seed tracker and RandomX hasher.
     // Join before returning either chain to the test framework.
     using HeaderChains = std::pair<
         std::vector<CBlockHeader>,
@@ -101,8 +86,6 @@ struct HeadersGeneratorSetup : public RegTestingSetup {
 
     const HeaderChains& GeneratedChains()
     {
-        assert(genesis.nBits == 0x207fffff);
-
         static const HeaderChains chains = [this] {
             auto first_future = std::async(
                 std::launch::async, [this] {
@@ -112,7 +95,7 @@ struct HeadersGeneratorSetup : public RegTestingSetup {
                         genesis.nVersion,
                         genesis.nTime,
                         uint256::ZERO,
-                        genesis.nBits);
+                        FIXTURE_BITS);
                 });
 
             auto second = GenerateHeaders(
@@ -121,7 +104,7 @@ struct HeadersGeneratorSetup : public RegTestingSetup {
                 genesis.nVersion,
                 genesis.nTime,
                 uint256::ONE,
-                genesis.nBits);
+                FIXTURE_BITS);
 
             return HeaderChains{
                 first_future.get(),
@@ -150,7 +133,7 @@ struct HeadersGeneratorSetup : public RegTestingSetup {
                     .redownload_buffer_size = REDOWNLOAD_BUFFER_SIZE,
                 },
                 chain_start,
-                /*minimum_required_work=*/CHAIN_WORK};
+                /*minimum_required_work=*/chain_start.nChainWork + ADDITIONAL_CHAIN_WORK};
     }
 
 private:
@@ -168,147 +151,24 @@ std::vector<CBlockHeader> HeadersGeneratorSetup::GenerateHeaders(
         const size_t count, uint256 prev_hash, const int32_t nVersion,
         uint32_t prev_time, const uint256& merkle_root, const uint32_t nBits)
 {
-    const auto& consensus = header_test_consensus;
-
     if (prev_hash != genesis.GetHash()) {
-        throw std::runtime_error(
-            "Denzuve header fixture requires genesis anchor");
+        throw std::runtime_error("Sestovi header fixture requires its genesis anchor");
     }
-
-    taox::consensus::RandomXSeedTracker tracker;
-    tracker.SetVerifiedAnchor(0, prev_hash);
-
-    std::optional<uint256> active_seed;
-    std::unique_ptr<tao::experimental::RandomXLightHasher> hasher;
-
     std::vector<CBlockHeader> headers(count);
-
-    const auto generation_start{
-        std::chrono::steady_clock::now()};
-    size_t generated{0};
-    uint64_t total_attempts{0};
-    size_t seed_initialisations{0};
-
-    std::osyncstream(std::cout) << "DENZUVE_HEADERS_BEGIN"
-              << " count=" << count
-              << " merkle=" << merkle_root.GetHex()
-              << std::endl;
-
     for (auto& next_header : headers) {
         next_header.nVersion = nVersion;
         next_header.hashPrevBlock = prev_hash;
         next_header.hashMerkleRoot = merkle_root;
         next_header.nTime = ++prev_time;
         next_header.nBits = nBits;
-
-        const auto context =
-            tracker.GetNextHeaderContext(next_header, consensus);
-
-        if (!context) {
-            throw std::runtime_error(
-                "Denzuve header fixture lacks contextual PoW");
-        }
-
-        if (context->algorithm ==
-            taox::consensus::PoWAlgorithm::RandomX) {
-
-            if (!context->seed) {
-                throw std::runtime_error(
-                    "Denzuve header fixture lacks RandomX seed");
+        while (!CheckProofOfWorkImpl(next_header.GetPoWHash(), nBits, header_test_consensus)) {
+            if (next_header.nNonce == std::numeric_limits<uint32_t>::max()) {
+                throw std::runtime_error("Sestovi header fixture nonce search exhausted");
             }
-
-            if (!hasher || active_seed != context->seed) {
-                hasher.reset();
-
-                const auto& seed = *context->seed;
-
-                const std::span<const unsigned char> seed_bytes{
-                    seed.data(), seed.size()
-                };
-
-                hasher =
-                    std::make_unique<
-                        tao::experimental::RandomXLightHasher>(
-                            std::as_bytes(seed_bytes));
-
-                active_seed = context->seed;
-                ++seed_initialisations;
-            }
-        } else {
-            hasher.reset();
-            active_seed.reset();
-        }
-
-        constexpr uint64_t MAX_ATTEMPTS{1'000'000};
-        bool solved = false;
-
-        for (uint64_t attempt = 0;
-             attempt < MAX_ATTEMPTS;
-             ++attempt) {
-
-            ++total_attempts;
-
-            const uint256 pow_hash = hasher
-                ? hasher->HashHeader(next_header)
-                : next_header.GetPoWHash();
-
-            if (CheckProofOfWorkImpl(
-                    pow_hash, next_header.nBits, consensus)) {
-                solved = true;
-                break;
-            }
-
-            if (next_header.nNonce ==
-                std::numeric_limits<uint32_t>::max()) {
-                break;
-            }
-
             ++next_header.nNonce;
         }
-
-        if (!solved) {
-            throw std::runtime_error(
-                "Denzuve header fixture nonce search exhausted");
-        }
-
         prev_hash = next_header.GetHash();
-
-        if (!tracker.RecordVerifiedHeader(
-                tracker.VerifiedHeight() + 1,
-                prev_hash,
-                consensus)) {
-            throw std::runtime_error(
-                "Denzuve header fixture seed advancement failed");
-        }
-
-        ++generated;
-
-        if (generated % 250 == 0 || generated == count) {
-            const auto elapsed{
-                std::chrono::duration<double>(
-                    std::chrono::steady_clock::now() -
-                    generation_start).count()};
-
-            std::osyncstream(std::cout) << "DENZUVE_HEADERS_PROGRESS"
-                      << " merkle=" << merkle_root.GetHex()
-                      << " generated=" << generated
-                      << " total=" << count
-                      << " attempts=" << total_attempts
-                      << " seed_initialisations="
-                      << seed_initialisations
-                      << " elapsed_seconds=" << elapsed
-                      << std::endl;
-        }
     }
-
-    std::osyncstream(std::cout) << "DENZUVE_HEADERS_COMPLETE"
-              << " merkle=" << merkle_root.GetHex()
-              << " generated=" << generated
-              << " attempts=" << total_attempts
-              << " seed_initialisations="
-              << seed_initialisations
-              << std::endl;
-
     return headers;
 }
 
@@ -328,9 +188,6 @@ BOOST_AUTO_TEST_CASE(sneaky_redownload)
 {
     const auto& first_chain{FirstChain()};
     const auto& second_chain{SecondChain()};
-
-    std::cout << "DENZUVE_HEADERS_VALIDATION_BEGIN"
-              << std::endl;
 
     // Feed the first chain to HeadersSyncState, by delivering 1 header
     // initially and then the rest.
@@ -382,6 +239,12 @@ BOOST_AUTO_TEST_CASE(happy_path)
             /*exp_success=*/true, /*exp_request_more=*/true,
             /*exp_headers_size=*/0, /*exp_pow_validated_prev=*/std::nullopt,
             /*exp_locator_hash=*/genesis_hash);
+
+        // A retry must connect to the expected redownload parent, never a
+        // later header or an empty batch.
+        BOOST_CHECK(hss.IsExpectedRedownloadContinuation(std::span{first_chain}.first(1)));
+        BOOST_CHECK(!hss.IsExpectedRedownloadContinuation(std::span{first_chain}.subspan(1, 1)));
+        BOOST_CHECK(!hss.IsExpectedRedownloadContinuation({}));
 
         // Process only so that the internal threshold isn't exceeded, meaning
         // validated headers shouldn't be returned yet:

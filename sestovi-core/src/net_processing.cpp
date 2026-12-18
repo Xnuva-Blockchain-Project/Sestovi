@@ -5,6 +5,7 @@
 
 #include <net_processing.h>
 #include <sestovi/headers_wire.h>
+#include <sestovi/headers_retry.h>
 #include <xnuva/resilience/network_policy.h>
 #include <xnuva/resilience/tip_observation.h>
 #include <xnuva/resilience/adaptive_profile.h>
@@ -6219,23 +6220,19 @@ bool PeerManagerImpl::SendMessages(CNode& node)
             ++peer.m_asveru_failures;
             peer.m_asveru_retry_pending = true;
         }
-        if (peer.m_asveru_retry_pending && !peer.m_asveru_candidate) {
-            if (peer.m_asveru_failures >= 2) {
-                peer.m_asveru_retry_pending = false;
-                // Yield automatic outbound sync to another peer; no ban.
-                // Manual and permissioned connections are left connected.
-                if (!node.IsInboundConn() && !node.IsManualConn() &&
-                    !node.HasPermission(NetPermissionFlags::NoBan)) {
-                    node.fDisconnect = true;
-                    return true;
-                }
-            } else if (hybrid_now - peer.m_asveru_candidate_time >= std::chrono::seconds{1}) {
-                if (const auto* tip = m_chainman.ActiveTip()) {
-                    if (MaybeSendGetHeaders(node, GetLocator(tip), peer)) {
-                        peer.m_asveru_retry_pending = false;
-                    }
-                }
-            }
+        const bool disconnect_hybrid_peer = sestovi::net::RetryProvisionalHeaders(
+            peer.m_asveru_retry_pending, peer.m_asveru_candidate.has_value(),
+            peer.m_asveru_failures,
+            hybrid_now - peer.m_asveru_candidate_time >= std::chrono::seconds{1},
+            !node.IsInboundConn() && !node.IsManualConn() &&
+                !node.HasPermission(NetPermissionFlags::NoBan),
+            [&] {
+                const auto* tip = m_chainman.ActiveTip();
+                return tip && MaybeSendGetHeaders(node, GetLocator(tip), peer);
+            });
+        if (disconnect_hybrid_peer) {
+            node.fDisconnect = true;
+            return true;
         }
 
         // Start block sync

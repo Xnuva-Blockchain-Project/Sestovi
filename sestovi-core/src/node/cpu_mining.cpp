@@ -43,8 +43,18 @@ bool MiningReady(NodeContext& node)
     if (!node.chainman || !node.args || node.chainman->m_interrupt) return false;
     auto& chain=*node.chainman;
     const auto type=chain.GetParams().GetChainType();
-    if (type==ChainType::REGTEST)
-        return chain.GetConsensus().hashGenesisBlock==REGTEST_GENESIS;
+    if (type==ChainType::REGTEST) {
+        LOCK(cs_main);
+        const auto* tip = chain.ActiveChain().Tip();
+        const auto* genesis = tip ? tip->GetAncestor(0) : nullptr;
+        // Regtest must be able to mine from its old genesis. Do not apply
+        // mainnet freshness or peer requirements, but do wait for validated
+        // current chainstate and refuse a loading or interrupted node.
+        return chain.GetConsensus().hashGenesisBlock == REGTEST_GENESIS &&
+            !chain.m_interrupt && !chain.m_blockman.LoadingBlocks() &&
+            tip && tip == chain.m_best_header && tip->IsValid(BLOCK_VALID_SCRIPTS) &&
+            genesis && genesis->GetBlockHash() == REGTEST_GENESIS;
+    }
     if (type!=ChainType::MAIN || chain.GetConsensus().hashGenesisBlock!=MAIN_GENESIS ||
         !node.args->GetBoolArg("-enablemainnetmining",false) ||
         !node.connman ||

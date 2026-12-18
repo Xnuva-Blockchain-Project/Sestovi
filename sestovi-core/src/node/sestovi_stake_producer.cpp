@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include <node/sestovi_stake_producer.h>
+#include <bitcoin-build-config.h> // IWYU pragma: keep
 #include <addresstype.h>
 #include <chain_identity_security.h>
 #include <validation.h>
@@ -87,14 +88,48 @@ std::optional<CBlock> BuildSignedStakeCandidate(
     // existing full validation and parent recheck before any submission.
     return block;
 }
+bool IsLocalQualificationStakeRegtest(const ChainstateManager& manager)
+{
+#if SESTOVI_LOCAL_QUALIFICATION_ONLY
+    return manager.GetParams().GetChainType() == ChainType::REGTEST &&
+        manager.GetConsensus().hashGenesisBlock ==
+            uint256{"00000197072768a59596da0ad6579421bc820ad3a2a8056647705812f3bb4fb0"};
+#else
+    (void)manager;
+    return false;
+#endif
+}
+
+bool StakeSubmissionPolicyEnabled(const ChainstateManager& manager)
+{
+    return IsLocalQualificationStakeRegtest(manager) ||
+        (manager.GetParams().GetChainType() == ChainType::MAIN &&
+         aurzola::security::MAINNET_CHAIN_IDENTITY_POLICY.production_block_creation_enabled);
+}
+
+bool StakeSubmissionPolicyReady(const ChainstateManager& manager,
+    const CBlockIndex* tip, bool initial_download, bool transport_ready)
+{
+    AssertLockHeld(::cs_main);
+    if (IsLocalQualificationStakeRegtest(manager)) {
+        if (!tip || initial_download || !transport_ready) return false;
+        const auto* genesis = tip->GetAncestor(0);
+        return genesis && genesis->phashBlock &&
+            genesis->GetBlockHash() == manager.GetConsensus().hashGenesisBlock;
+    }
+    return manager.GetParams().GetChainType() == ChainType::MAIN &&
+        aurzola::security::CanCreateProductionBlock(
+            aurzola::security::MAINNET_CHAIN_IDENTITY_POLICY, tip,
+            initial_download, transport_ready);
+}
+
 bool SubmitAuthenticatedStakeCandidate(
     ChainstateManager& manager, const CBlock& block,
     const std::function<bool()>& session_guard,
-    const std::function<bool()>& peer_ready)
+    const std::function<bool()>& transport_ready)
 {
-    if (!session_guard || !peer_ready || !session_guard() || !peer_ready() ||
-        !block.IsProofOfStake() ||
-        manager.GetParams().GetChainType() != ChainType::MAIN) return false;
+    if (!StakeSubmissionPolicyEnabled(manager) || !session_guard || !transport_ready ||
+        !session_guard() || !transport_ready() || !block.IsProofOfStake()) return false;
     const auto admission = [&] {
         AssertLockHeld(::cs_main);
         const auto* tip = manager.ActiveChain().Tip();
@@ -102,12 +137,11 @@ bool SubmitAuthenticatedStakeCandidate(
             tip && tip == manager.m_best_header && tip->IsValid(BLOCK_VALID_SCRIPTS) &&
             tip->GetBlockTime() >= GetTime() - 2 * 60 * 60 &&
             tip->GetBlockHash() == block.hashPrevBlock && session_guard() &&
-            aurzola::security::CanCreateProductionBlock(
-                aurzola::security::MAINNET_CHAIN_IDENTITY_POLICY, tip,
-                manager.IsInitialBlockDownload(), peer_ready());
+            StakeSubmissionPolicyReady(manager, tip,
+                manager.IsInitialBlockDownload(), transport_ready());
     };
-    // The policy is deliberately closed while candidate anchors are
-    // uncorroborated. This does not change the existing live legacy client.
+    // Full validation and independently rechecked admission are mandatory
+    // for both local qualification and any future separately approved mainnet policy.
     if (!WITH_LOCK(::cs_main, return admission())) return false;
     const auto id = block.GetHash();
     if (!manager.ProcessNewBlock(std::make_shared<const CBlock>(block),

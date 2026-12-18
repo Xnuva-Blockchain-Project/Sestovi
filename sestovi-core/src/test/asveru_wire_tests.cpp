@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include <sestovi/headers_wire.h>
+#include <sestovi/headers_retry.h>
 #include <primitives/block.h>
 #include <primitives/transaction.h>
 #include <streams.h>
@@ -116,6 +117,43 @@ BOOST_AUTO_TEST_CASE(zeus_headers_envelope)
         ReadSestoviHeaderEntry(truncated, decoded_first),
         std::ios_base::failure
     );
+}
+
+BOOST_AUTO_TEST_CASE(zeus_provisional_headers_retry)
+{
+    using sestovi::net::RetryProvisionalHeaders;
+    bool pending=true;
+    unsigned requests=0;
+    bool send_allowed=false;
+    const auto send=[&] { ++requests; return send_allowed; };
+
+    // No duplicate requests while a candidate is outstanding or before
+    // the delay elapses.
+    BOOST_CHECK(!RetryProvisionalHeaders(pending,true,1,true,true,send));
+    BOOST_CHECK(!RetryProvisionalHeaders(pending,false,1,false,true,send));
+    BOOST_CHECK(pending);
+    BOOST_CHECK_EQUAL(requests,0U);
+
+    // GETHEADERS throttle or unavailable tip: preserve the pending retry.
+    BOOST_CHECK(!RetryProvisionalHeaders(pending,false,1,true,true,send));
+    BOOST_CHECK(pending);
+    BOOST_CHECK_EQUAL(requests,1U);
+    send_allowed=true;
+    BOOST_CHECK(!RetryProvisionalHeaders(pending,false,1,true,true,send));
+    BOOST_CHECK(!pending);
+    BOOST_CHECK_EQUAL(requests,2U);
+    BOOST_CHECK(!RetryProvisionalHeaders(pending,false,1,true,true,send));
+    BOOST_CHECK_EQUAL(requests,2U);
+
+    // Two failures yield only an ordinary automatic outbound peer,
+    // without ever issuing another request or banning the peer.
+    pending=true;
+    BOOST_CHECK(RetryProvisionalHeaders(pending,false,2,true,true,send));
+    BOOST_CHECK(!pending);
+    pending=true;
+    BOOST_CHECK(!RetryProvisionalHeaders(pending,false,2,true,false,send));
+    BOOST_CHECK(!pending);
+    BOOST_CHECK_EQUAL(requests,2U);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

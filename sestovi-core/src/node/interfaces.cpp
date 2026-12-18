@@ -796,8 +796,7 @@ public:
     bool shutdownRequested() override { return ShutdownRequested(m_node); }
     bool sestoviStakeSubmissionEnabled() const override
     {
-        return m_node.chainman && m_node.chainman->GetParams().GetChainType() == ChainType::MAIN &&
-            aurzola::security::MAINNET_CHAIN_IDENTITY_POLICY.production_block_creation_enabled;
+        return m_node.chainman && sestovi::producer::StakeSubmissionPolicyEnabled(*m_node.chainman);
     }
     std::string checkLocalSestoviStake(const COutPoint& kernel, const CPubKey& pubkey,
         const SestoviInputSigner& sign_input, const SestoviBlockSigner& sign_block,
@@ -806,8 +805,16 @@ public:
         if (!m_node.chainman || shutdownRequested() || !sign_input || !sign_block)
             return "not-ready";
         auto& manager = chainman();
-        const auto peer_ready = [&] {
-            return !shutdownRequested() && m_node.connman && m_node.connman->TryHasFullyConnectedPeer();
+        const auto transport_ready = [&] {
+            if (shutdownRequested()) return false;
+            if (sestovi::producer::IsLocalQualificationStakeRegtest(manager)) {
+                // Not a peer substitute on any live chain. The daemon startup
+                // interlocks and operator OS namespace are separately required.
+                return m_node.args && !m_node.args->GetBoolArg("-networkactive", true) &&
+                    m_node.args->GetIntArg("-maxconnections", -1) == 0 &&
+                    (!m_node.connman || !m_node.connman->GetNetworkActive());
+            }
+            return m_node.connman && m_node.connman->TryHasFullyConnectedPeer();
         };
         if (submit_guard && !sestoviStakeSubmissionEnabled())
             return "canonical-policy-closed";
@@ -837,9 +844,8 @@ public:
             const auto parent_id = tip->GetBlockHash();
             if (submit_guard && (tip->GetBlockTime() < now - 2 * 60 * 60 ||
                 !submit_guard(parent_id) ||
-                !aurzola::security::CanCreateProductionBlock(
-                    aurzola::security::MAINNET_CHAIN_IDENTITY_POLICY, tip,
-                    manager.IsInitialBlockDownload(), peer_ready()))) return "admission-not-ready";
+                !sestovi::producer::StakeSubmissionPolicyReady(manager, tip,
+                    manager.IsInitialBlockDownload(), transport_ready()))) return "admission-not-ready";
             const asveru::consensus::StakeOriginReader origin =
                 [&](const CBlockIndex& ancestor, const COutPoint& outpoint)
                     -> std::optional<asveru::consensus::StakeOrigin> {
@@ -871,7 +877,7 @@ public:
         const auto session_ready = [&] {
             return !shutdownRequested() && submit_guard(candidate->hashPrevBlock);
         };
-        return sestovi::producer::SubmitAuthenticatedStakeCandidate(manager, *candidate, session_ready, peer_ready)
+        return sestovi::producer::SubmitAuthenticatedStakeCandidate(manager, *candidate, session_ready, transport_ready)
             ? "accepted-active-chain" : "admission-not-accepted";
     }
     void initMessage(const std::string& message) override { ::uiInterface.InitMessage(message); }

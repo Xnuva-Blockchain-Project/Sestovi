@@ -96,7 +96,7 @@ static RPCHelpMan startsestovistaking()
 {
     return RPCHelpMan{"startsestovistaking",
         "Explicitly request automatic native staking submission for this wallet. "
-        "Subject to canonical chain, production policy and peer readiness gates. "
+        "Subject to canonical chain, production policy and peer readiness gates; isolated qualification builds allow the pinned regtest only with transport disabled. "
         "Never persists across restart; stop with stopsestovistakecheck.",
         {}, RPCResult{RPCResult::Type::STR, "", "Session status"},
         RPCExamples{HelpExampleCli("startsestovistaking", "")},
