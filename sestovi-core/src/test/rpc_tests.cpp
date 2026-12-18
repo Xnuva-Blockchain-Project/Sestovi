@@ -3,6 +3,9 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <core_io.h>
+#include <primitives/transaction.h>
+#include <script/script.h>
+#include <undo.h>
 #include <interfaces/chain.h>
 #include <node/context.h>
 #include <rpc/blockchain.h>
@@ -224,6 +227,42 @@ BOOST_AUTO_TEST_CASE(rpc_createraw_op_return)
 
     // Data 81 bytes long
     BOOST_CHECK_NO_THROW(CallRPC("createrawtransaction [{\"txid\":\"a3b807410df0b60fcb9736768df5823938b2f838694939ba45f3c0a1bff150ed\",\"vout\":0}] {\"data\":\"010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081\"}"));
+}
+
+// A generation transaction is not a fee-paying spend. Keep its undo
+// prevouts and returned principal/reward visible at both RPC verbosity levels.
+BOOST_AUTO_TEST_CASE(sestovi_coinstake_rpc_value_accounting)
+{
+    const CScript script = CScript{} << OP_TRUE;
+    CMutableTransaction stake;
+    stake.vin.emplace_back(COutPoint{Txid{}, 0});
+    stake.vout.emplace_back(0, CScript{});
+    stake.vout.emplace_back(54 * COIN, script);
+    const CTransaction coinstake{stake};
+    BOOST_REQUIRE(coinstake.IsCoinStake());
+    CTxUndo undo;
+    undo.vprevout.emplace_back(CTxOut{40 * COIN, script}, 1, true);
+
+    for (const auto verbosity : {TxVerbosity::SHOW_DETAILS, TxVerbosity::SHOW_DETAILS_AND_PREVOUT}) {
+        UniValue result{UniValue::VOBJ};
+        TxToUniv(coinstake, uint256{}, result, false, &undo, verbosity);
+        BOOST_CHECK(result["fee"].isNull());
+        BOOST_CHECK_EQUAL(result["vout"][1]["value"].write(), ValueFromAmount(54 * COIN).write());
+        if (verbosity == TxVerbosity::SHOW_DETAILS_AND_PREVOUT) {
+            BOOST_CHECK_EQUAL(result["vin"][0]["prevout"]["value"].write(), ValueFromAmount(40 * COIN).write());
+        } else {
+            BOOST_CHECK(result["vin"][0]["prevout"].isNull());
+        }
+    }
+
+    // Ordinary input-minus-output fee accounting is unchanged.
+    stake.vout = {CTxOut{39 * COIN, script}};
+    const CTransaction ordinary{stake};
+    BOOST_REQUIRE(!ordinary.IsCoinStake());
+    UniValue result{UniValue::VOBJ};
+    TxToUniv(ordinary, uint256{}, result, false, &undo, TxVerbosity::SHOW_DETAILS_AND_PREVOUT);
+    BOOST_CHECK_EQUAL(result["fee"].write(), ValueFromAmount(COIN).write());
+    BOOST_CHECK_EQUAL(result["vin"][0]["prevout"]["value"].write(), ValueFromAmount(40 * COIN).write());
 }
 
 BOOST_AUTO_TEST_CASE(rpc_format_monetary_values)

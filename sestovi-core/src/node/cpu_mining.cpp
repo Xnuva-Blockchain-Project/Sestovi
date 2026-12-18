@@ -3,6 +3,7 @@
 #include <chain.h>
 #include <chain_identity_security.h>
 #include <chainparams.h>
+#include <coins.h>
 #include <consensus/merkle.h>
 #include <node/miner.h>
 #include <node/context.h>
@@ -50,10 +51,17 @@ bool MiningReady(NodeContext& node)
         // Regtest must be able to mine from its old genesis. Do not apply
         // mainnet freshness or peer requirements, but do wait for validated
         // current chainstate and refuse a loading or interrupted node.
-        return chain.GetConsensus().hashGenesisBlock == REGTEST_GENESIS &&
-            !chain.m_interrupt && !chain.m_blockman.LoadingBlocks() &&
-            tip && tip == chain.m_best_header && tip->IsValid(BLOCK_VALID_SCRIPTS) &&
-            genesis && genesis->GetBlockHash() == REGTEST_GENESIS;
+        if (chain.GetConsensus().hashGenesisBlock != REGTEST_GENESIS ||
+            chain.m_interrupt || chain.m_blockman.LoadingBlocks() ||
+            !tip || tip != chain.m_best_header ||
+            !genesis || genesis->GetBlockHash() != REGTEST_GENESIS) return false;
+        auto& state = chain.ActiveChainstate();
+        if (!state.CanFlushToDisk() || state.CoinsTip().GetBestBlock() != tip->GetBlockHash()) return false;
+        // ConnectBlock intentionally skips script validation at genesis while
+        // connecting its empty UTXO state. Only the exact regtest genesis may
+        // bootstrap here; all successors still require full script validity.
+        return (tip == genesis && tip->IsValid(BLOCK_VALID_TRANSACTIONS)) ||
+            tip->IsValid(BLOCK_VALID_SCRIPTS);
     }
     if (type!=ChainType::MAIN || chain.GetConsensus().hashGenesisBlock!=MAIN_GENESIS ||
         !node.args->GetBoolArg("-enablemainnetmining",false) ||

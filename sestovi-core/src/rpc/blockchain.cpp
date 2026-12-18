@@ -18,6 +18,7 @@
 #include <common/args.h>
 #include <consensus/amount.h>
 #include <consensus/params.h>
+#include <consensus/sestovi_historical_rewards.h>
 #include <consensus/validation.h>
 #include <core_io.h>
 #include <deploymentinfo.h>
@@ -820,7 +821,7 @@ static RPCHelpMan getblock()
                         {RPCResult::Type::OBJ, "", "",
                         {
                             {RPCResult::Type::ELISION, "", "The transactions in the format of the getrawtransaction RPC. Different from verbosity = 1 \"tx\" result"},
-                            {RPCResult::Type::NUM, "fee", /*optional=*/true, "The transaction fee in " + CURRENCY_UNIT + ", omitted if block undo data is not available"},
+                            {RPCResult::Type::NUM, "fee", /*optional=*/true, "The transaction fee in " + CURRENCY_UNIT + ", omitted for generation transactions or when block undo data is not available"},
                         }},
                     }},
                 }},
@@ -1986,7 +1987,7 @@ static RPCHelpMan getblockstats()
                 {RPCResult::Type::NUM, "swtotal_weight", /*optional=*/true, "Total weight of all segwit transactions"},
                 {RPCResult::Type::NUM, "swtxs", /*optional=*/true, "The number of segwit transactions"},
                 {RPCResult::Type::NUM, "time", /*optional=*/true, "The block time"},
-                {RPCResult::Type::NUM, "total_out", /*optional=*/true, "Total amount in all outputs (excluding coinbase and thus reward [ie subsidy + totalfee])"},
+                {RPCResult::Type::NUM, "total_out", /*optional=*/true, "Total amount in ordinary transaction outputs (excluding coinbase and coinstake outputs)"},
                 {RPCResult::Type::NUM, "total_size", /*optional=*/true, "Total size of all non-coinbase transactions"},
                 {RPCResult::Type::NUM, "total_weight", /*optional=*/true, "Total weight of all non-coinbase transactions"},
                 {RPCResult::Type::NUM, "totalfee", /*optional=*/true, "The fee total"},
@@ -2037,6 +2038,8 @@ static RPCHelpMan getblockstats()
     CAmount minfeerate = MAX_MONEY;
     CAmount total_out = 0;
     CAmount totalfee = 0;
+    int64_t fee_tx_count = 0;
+    int64_t fee_weight = 0;
     int64_t inputs = 0;
     int64_t maxtxsize = 0;
     int64_t mintxsize = MAX_BLOCK_SERIALIZED_SIZE;
@@ -2081,7 +2084,8 @@ static RPCHelpMan getblockstats()
         }
 
         inputs += tx->vin.size(); // Don't count coinbase's fake input
-        total_out += tx_total_out; // Don't count coinbase reward
+        const bool is_stake = tx->IsCoinStake();
+        if (!is_stake) total_out += tx_total_out; // Exclude generation outputs.
 
         int64_t tx_size = 0;
         if (do_calculate_size) {
@@ -2119,6 +2123,11 @@ static RPCHelpMan getblockstats()
                 utxo_size_inc_actual -= prevout_size;
             }
 
+            // Coinstake spends still affect UTXO statistics, but returned
+            // principal and issuance are not ordinary transaction fees.
+            if (is_stake) continue;
+            ++fee_tx_count;
+            fee_weight += weight;
             CAmount txfee = tx_total_in - tx_total_out;
             CHECK_NONFATAL(MoneyRange(txfee));
             if (do_medianfee) {
@@ -2139,7 +2148,7 @@ static RPCHelpMan getblockstats()
     }
 
     CAmount feerate_percentiles[NUM_GETBLOCKSTATS_PERCENTILES] = { 0 };
-    CalculatePercentilesByWeight(feerate_percentiles, feerate_array, total_weight);
+    CalculatePercentilesByWeight(feerate_percentiles, feerate_array, fee_weight);
 
     UniValue feerates_res(UniValue::VARR);
     for (int64_t i = 0; i < NUM_GETBLOCKSTATS_PERCENTILES; i++) {
@@ -2147,8 +2156,8 @@ static RPCHelpMan getblockstats()
     }
 
     UniValue ret_all(UniValue::VOBJ);
-    ret_all.pushKV("avgfee", (block.vtx.size() > 1) ? totalfee / (block.vtx.size() - 1) : 0);
-    ret_all.pushKV("avgfeerate", total_weight ? (totalfee * WITNESS_SCALE_FACTOR) / total_weight : 0); // Unit: sat/vbyte
+    ret_all.pushKV("avgfee", fee_tx_count ? totalfee / fee_tx_count : 0);
+    ret_all.pushKV("avgfeerate", fee_weight ? (totalfee * WITNESS_SCALE_FACTOR) / fee_weight : 0); // Unit: sat/vbyte
     ret_all.pushKV("avgtxsize", (block.vtx.size() > 1) ? total_size / (block.vtx.size() - 1) : 0);
     ret_all.pushKV("blockhash", pindex.GetBlockHash().GetHex());
     ret_all.pushKV("feerate_percentiles", std::move(feerates_res));
@@ -2164,7 +2173,10 @@ static RPCHelpMan getblockstats()
     ret_all.pushKV("minfeerate", (minfeerate == MAX_MONEY) ? 0 : minfeerate);
     ret_all.pushKV("mintxsize", mintxsize == MAX_BLOCK_SERIALIZED_SIZE ? 0 : mintxsize);
     ret_all.pushKV("outs", outputs);
-    ret_all.pushKV("subsidy", GetBlockSubsidy(pindex.nHeight, chainman.GetParams().GetConsensus()));
+    const auto& consensus = chainman.GetConsensus();
+    ret_all.pushKV("subsidy", block.IsProofOfStake()
+        ? sestovi::monetary::StakeSubsidy(pindex.nHeight, consensus.asveru_last_pow_height)
+        : GetBlockSubsidy(pindex.nHeight, consensus));
     ret_all.pushKV("swtotal_size", swtotal_size);
     ret_all.pushKV("swtotal_weight", swtotal_weight);
     ret_all.pushKV("swtxs", swtxs);

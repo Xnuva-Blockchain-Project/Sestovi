@@ -39,6 +39,7 @@ BOOST_AUTO_TEST_CASE(opt_in_and_continuous_transition)
     BOOST_CHECK(!node::CpuMiningReady(m_node));
     BOOST_CHECK_THROW(node::CpuMiningSession(m_node,script,2),std::runtime_error);
     blockman.m_importing.store(false);
+    BOOST_REQUIRE(node::CpuMiningReady(m_node)); // Connected pinned genesis is ready.
     node::CpuMiningSession miner(m_node,script,2);
     const auto mining_deadline=std::chrono::steady_clock::now()+300s;
     while(miner.status().accepted<1 && std::chrono::steady_clock::now()<mining_deadline) {

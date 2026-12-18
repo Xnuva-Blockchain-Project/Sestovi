@@ -442,9 +442,10 @@ void TxToUniv(const CTransaction& tx, const uint256& block_hash, UniValue& entry
     UniValue vin{UniValue::VARR};
     vin.reserve(tx.vin.size());
 
-    // If available, use Undo data to calculate the fee. Note that txundo == nullptr
-    // for coinbase transactions and for transactions where undo data is unavailable.
+    // Undo data provides prevouts. Only ordinary transactions pay an
+    // input-minus-output fee; coinstake can return principal plus issuance.
     const bool have_undo = txundo != nullptr;
+    const bool calculate_fee = have_undo && !tx.IsCoinStake();
     CAmount amt_total_in = 0;
     CAmount amt_total_out = 0;
 
@@ -473,7 +474,7 @@ void TxToUniv(const CTransaction& tx, const uint256& block_hash, UniValue& entry
             const Coin& prev_coin = txundo->vprevout[i];
             const CTxOut& prev_txout = prev_coin.out;
 
-            amt_total_in += prev_txout.nValue;
+            if (calculate_fee) amt_total_in += prev_txout.nValue;
 
             if (verbosity == TxVerbosity::SHOW_DETAILS_AND_PREVOUT) {
                 UniValue o_script_pub_key(UniValue::VOBJ);
@@ -512,13 +513,13 @@ void TxToUniv(const CTransaction& tx, const uint256& block_hash, UniValue& entry
 
         vout.push_back(std::move(out));
 
-        if (have_undo) {
+        if (calculate_fee) {
             amt_total_out += txout.nValue;
         }
     }
     entry.pushKV("vout", std::move(vout));
 
-    if (have_undo) {
+    if (calculate_fee) {
         const CAmount fee = amt_total_in - amt_total_out;
         CHECK_NONFATAL(MoneyRange(fee));
         entry.pushKV("fee", ValueFromAmount(fee));
