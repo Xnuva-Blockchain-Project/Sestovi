@@ -1,14 +1,19 @@
-# Default build/release interlock remains active. Local qualification is never a production profile.
+# No implicit runnable profile. The production candidate is a distinct opt-in;
+# the compile-only and isolated qualification profiles retain their interlocks.
 option(SESTOVI_ENGINEERING_COMPILE_ONLY "Compile staged Sestovi code with node startup prohibited" OFF)
 option(SESTOVI_LOCAL_QUALIFICATION_ONLY "Disposable offline mainnet wallet and isolated regtest qualification only" OFF)
-if(SESTOVI_ENGINEERING_COMPILE_ONLY AND SESTOVI_LOCAL_QUALIFICATION_ONLY)
-  message(FATAL_ERROR "Sestovi engineering profiles are mutually exclusive")
+option(SESTOVI_PRODUCTION_CANDIDATE "Explicit runnable Sestovi mainnet candidate for review" OFF)
+if((SESTOVI_ENGINEERING_COMPILE_ONLY AND SESTOVI_LOCAL_QUALIFICATION_ONLY) OR
+   (SESTOVI_PRODUCTION_CANDIDATE AND (SESTOVI_ENGINEERING_COMPILE_ONLY OR SESTOVI_LOCAL_QUALIFICATION_ONLY)))
+  message(FATAL_ERROR "Sestovi build profiles are mutually exclusive")
 elseif(SESTOVI_ENGINEERING_COMPILE_ONLY)
   message(WARNING "Sestovi engineering compile only: node startup prohibited; not a distribution build")
 elseif(SESTOVI_LOCAL_QUALIFICATION_ONLY)
   message(WARNING "Sestovi local wallet/regtest qualification only: P2P prohibited; not a distribution build")
+elseif(SESTOVI_PRODUCTION_CANDIDATE)
+  message(WARNING "Sestovi runnable production candidate: explicit startup and producer opt-ins required; not publication approval")
 else()
-  message(FATAL_ERROR "Sestovi production profile is prohibited pending integration review")
+  message(FATAL_ERROR "Sestovi requires an explicitly selected build profile")
 endif()
 # Copyright (c) 2023-present The Bitcoin Core developers
 # Distributed under the MIT software license, see the accompanying
@@ -213,6 +218,9 @@ option(BUILD_FOR_FUZZING "Build for fuzzing. Enabling this will disable all othe
 
 # Qualification must not silently compile away required features.
 # This checks build scope, not mainnet activation or native PoS completeness.
+if(SESTOVI_PRODUCTION_CANDIDATE AND (NOT ASVERU_PRODUCTION_QUALIFICATION OR NOT BUILD_WALLET_TOOL))
+  message(FATAL_ERROR "Sestovi production candidate requires the full production feature preflight and standalone wallet utility")
+endif()
 if(ASVERU_PRODUCTION_QUALIFICATION)
   if(BUILD_FOR_FUZZING)
     message(FATAL_ERROR "Fuzz-only configuration is not an Sestovi production qualification build")

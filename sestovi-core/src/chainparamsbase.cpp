@@ -1,6 +1,7 @@
 // Sestovi (historical Zeus) network defaults.
 // UNTESTED / DO NOT RELEASE.
 
+#include <bitcoin-build-config.h>
 #include <chainparamsbase.h>
 #include <common/args.h>
 #include <util/chaintype.h>
@@ -17,6 +18,11 @@ void SetupChainParamsBaseOptions(ArgsManager& argsman)
     argsman.AddArg("-sestovishieldregtestheight=<height>",
                    "Explicit isolated regtest Shield/SegWit activation height (1..999); rejected on main/test.",
                    ArgsManager::ALLOW_ANY, OptionsCategory::CHAINPARAMS);
+#if SESTOVI_LOCAL_QUALIFICATION_ONLY
+    argsman.AddArg("-sestovihybridregtestheight=<height>",
+                   "Explicit isolated regtest common Shield/SegWit/RandomX activation height (1..999); cannot be combined with the Shield-only option.",
+                   ArgsManager::ALLOW_ANY, OptionsCategory::CHAINPARAMS);
+#endif
 }
 
 static std::unique_ptr<CBaseChainParams> globalChainBaseParams;

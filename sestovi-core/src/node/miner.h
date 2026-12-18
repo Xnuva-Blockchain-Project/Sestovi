@@ -95,6 +95,7 @@ public:
         bool print_modified_fee{DEFAULT_PRINT_MODIFIED_FEE};
         // Supplied by the live node mining interface; checked for every template.
         std::function<bool()> has_mining_peer{};
+        bool allow_mainnet_mining{false};
         // Native recovery is opt-in; generic template callers retain normal IBD checks.
         bool allow_stale_tip_recovery{false};
     };

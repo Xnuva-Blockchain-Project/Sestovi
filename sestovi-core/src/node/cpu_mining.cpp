@@ -23,6 +23,7 @@
 #include <xnuva/resilience/controller.h>
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -38,7 +39,8 @@ const uint256 REGTEST_GENESIS{"00000197072768a59596da0ad6579421bc820ad3a2a805664
 const uint256 MAIN_GENESIS{"000007a830306520fa2efc02258706ec6bac5514f6396b9313df676ac498e8ee"};
 
 // No policy change to consensus; this is a local safety interlock.
-// Never hold cs_main while checking the connection manager.
+// The fully-connected peer query fails closed on lock contention, including
+// when used by a local work-admission callback under cs_main.
 bool MiningReady(NodeContext& node)
 {
     if (!node.chainman || !node.args || node.chainman->m_interrupt) return false;
@@ -64,12 +66,14 @@ bool MiningReady(NodeContext& node)
             tip->IsValid(BLOCK_VALID_SCRIPTS);
     }
     if (type!=ChainType::MAIN || chain.GetConsensus().hashGenesisBlock!=MAIN_GENESIS ||
+        !node.args->GetBoolArg("-sestoviproductioncandidate",false) ||
         !node.args->GetBoolArg("-enablemainnetmining",false) ||
-        !node.connman ||
-        !node.connman->GetNetworkActive() ||
-        node.connman->GetNodeCount(ConnectionDirection::Both)==0) return false;
+        !node.connman || !node.connman->TryHasFullyConnectedPeer()) return false;
     LOCK(cs_main);
     const auto* tip=chain.ActiveChain().Tip();
+    auto& state=chain.ActiveChainstate();
+    if (chain.m_interrupt || !tip || !state.CanFlushToDisk() ||
+        state.CoinsTip().GetBestBlock() != tip->GetBlockHash()) return false;
     const bool loading=chain.m_blockman.LoadingBlocks();
     // Normal mining readiness uses the reusable local policy.
     // No telemetry signal participates in this permission.
@@ -140,8 +144,7 @@ public:
         // MiningReady checked the live connection manager outside cs_main.
         // Supply the same peer interlock required by the block assembler.
         options.has_mining_peer=[node=&context] {
-            return node->connman && node->connman->GetNetworkActive() &&
-                node->connman->GetNodeCount(ConnectionDirection::Both)>0;
+            return node->connman && node->connman->TryHasFullyConnectedPeer();
         };
         options.allow_stale_tip_recovery=context.args->GetBoolArg("-recoverstalemainnettip",false);
         ApplyArgsManOptions(*context.args,options);
@@ -232,9 +235,24 @@ public:
             throw std::runtime_error("local proof mismatch");
         if (stop.stop_requested() || !MiningReady(context)) return Submission::stale;
         const auto id=block.GetHash();
+        const auto parent_id=block.hashPrevBlock;
         const CAmount coinbase_value=block.vtx.at(0)->GetValueOut();
-        if (!chain.ProcessNewBlock(std::make_shared<const CBlock>(std::move(block)),true,true,nullptr))
-            return Submission::rejected;
+        // Only the new mainnet path uses this local guard. The already
+        // qualified regtest path and all remote validation remain unchanged.
+        bool readiness_lost{false};
+        std::function<bool()> admit_work;
+        if (chain.GetParams().GetChainType() == ChainType::MAIN) {
+            admit_work = [&] {
+                AssertLockHeld(cs_main);
+                const auto* tip = chain.ActiveTip();
+                const bool ready = !stop.stop_requested() && tip &&
+                    tip->GetBlockHash() == parent_id && MiningReady(context);
+                readiness_lost |= !ready;
+                return ready;
+            };
+        }
+        if (!chain.ProcessNewBlock(std::make_shared<const CBlock>(std::move(block)),true,true,nullptr,{},admit_work))
+            return readiness_lost ? Submission::stale : Submission::rejected;
         LOCK(cs_main);
         auto* tip=chain.ActiveChain().Tip();
         if (!tip || tip->GetBlockHash()!=id) return Submission::stale;

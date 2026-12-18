@@ -834,6 +834,18 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
         return state.Invalid(TxValidationResult::TX_MEMPOOL_POLICY, "quantumshield-receive-before-activation");
     }
 
+    // The new mainnet witness namespace must not encourage early raw
+    // witness outputs. This is relay policy only, never historical validity.
+    if (m_active_chainstate.m_chainman.GetParams().GetChainType() == ChainType::MAIN &&
+        !qs_consensus.QuantumShieldActiveAt(m_active_chainstate.m_chain.Height()) &&
+        std::any_of(tx.vout.begin(), tx.vout.end(), [](const CTxOut& output) {
+            int version;
+            std::vector<unsigned char> program;
+            return output.scriptPubKey.IsWitnessProgram(version, program);
+        })) {
+        return state.Invalid(TxValidationResult::TX_MEMPOOL_POLICY, "sestovi-witness-receive-before-activation");
+    }
+
     // Rather not work on nonstandard transactions (unless -testnet/-regtest)
     std::string reason;
     if (m_pool.m_opts.require_standard && !IsStandardTx(tx, m_pool.m_opts.max_datacarrier_bytes, m_pool.m_opts.permit_bare_multisig, m_pool.m_opts.dust_relay_feerate, reason)) {
@@ -4459,9 +4471,8 @@ static bool ContextualCheckBlockHeader(const CBlockHeader& block, BlockValidatio
         return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "bad-diffbits", "incorrect proof of work");
     }
 
-    // TaoX experimental contextual PoW verification.
-    // Retain the existing context-free Scrypt anti-DoS check.
-    // The selector remains Scrypt-only; RandomX is disabled.
+    // Contextual PoW selects historical Scrypt or the forward RandomX
+    // algorithm using the candidate height and authenticated ancestry.
     // Mining templates have not yet solved proof of work.
     // Real block/header acceptance always uses check_pow=true.
     if (check_pow && !full_block_stake.value_or(false)) {
@@ -4853,7 +4864,7 @@ void ChainstateManager::ReportHeadersPresync(int64_t height, int64_t timestamp)
 }
 
 /** Store block on disk. If dbp is non-nullptr, the file is known to already reside on disk */
-bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock, BlockValidationState& state, CBlockIndex** ppindex, bool fRequested, const FlatFilePos* dbp, bool* fNewBlock, bool min_pow_checked, const std::function<bool()>& local_stake_admission)
+bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock, BlockValidationState& state, CBlockIndex** ppindex, bool fRequested, const FlatFilePos* dbp, bool* fNewBlock, bool min_pow_checked, const std::function<bool()>& local_stake_admission, const std::function<bool()>& local_work_admission)
 {
     const CBlock& block = *pblock;
 
@@ -4868,6 +4879,18 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
             block.hashPrevBlock != tip->GetBlockHash() ||
             m_blockman.LookupBlockIndex(block.GetHash())) {
             return state.Error("local-sestovi-stake-cancelled-or-stale");
+        }
+    }
+
+    // The runnable native CPU path gets the same local-only cancellation and
+    // exact-parent boundary. Peer/import callers do not supply either guard.
+    if (local_work_admission) {
+        const auto* tip = ActiveTip();
+        if (local_stake_admission || !local_work_admission() || m_interrupt || !tip || dbp ||
+            !fRequested || !min_pow_checked || !block.IsProofOfWork() ||
+            block.hashPrevBlock != tip->GetBlockHash() ||
+            m_blockman.LookupBlockIndex(block.GetHash())) {
+            return state.Error("local-sestovi-work-cancelled-or-stale");
         }
     }
 
@@ -4912,6 +4935,10 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
     if (local_stake_admission && (m_interrupt || !local_stake_admission() ||
         !validated_full_block_stake.value_or(false))) {
         return state.Error("local-sestovi-stake-cancelled-before-admission");
+    }
+    if (local_work_admission && (m_interrupt || !local_work_admission() ||
+        !validated_full_block_stake.has_value() || *validated_full_block_stake)) {
+        return state.Error("local-sestovi-work-cancelled-before-admission");
     }
     bool accepted_header{AcceptBlockHeader(block, state, &pindex, min_pow_checked, validated_full_block_stake)};
     CheckBlockIndex();
@@ -5012,7 +5039,7 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
     return true;
 }
 
-bool ChainstateManager::ProcessNewBlock(const std::shared_ptr<const CBlock>& block, bool force_processing, bool min_pow_checked, bool* new_block, const std::function<bool()>& local_stake_admission)
+bool ChainstateManager::ProcessNewBlock(const std::shared_ptr<const CBlock>& block, bool force_processing, bool min_pow_checked, bool* new_block, const std::function<bool()>& local_stake_admission, const std::function<bool()>& local_work_admission)
 {
     AssertLockNotHeld(cs_main);
 
@@ -5031,10 +5058,11 @@ bool ChainstateManager::ProcessNewBlock(const std::shared_ptr<const CBlock>& blo
         // https://lists.linuxfoundation.org/pipermail/bitcoin-dev/2019-February/016697.html.  Because CheckBlock() is
         // not very expensive, the anti-DoS benefits of caching failure (of a definitely-invalid block) are not substantial.
         if (local_stake_admission && (m_interrupt || !local_stake_admission())) return false;
+        if (local_work_admission && (local_stake_admission || m_interrupt || !local_work_admission())) return false;
         bool ret = CheckBlock(*block, state, GetConsensus());
         if (ret) {
             // Store to disk
-            ret = AcceptBlock(block, state, &pindex, force_processing, nullptr, new_block, min_pow_checked, local_stake_admission);
+            ret = AcceptBlock(block, state, &pindex, force_processing, nullptr, new_block, min_pow_checked, local_stake_admission, local_work_admission);
         }
         if (!ret) {
             if (m_options.signals) {

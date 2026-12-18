@@ -67,13 +67,17 @@ static void DisableAllVersionBits(Consensus::Params& consensus)
     }
 }
 
-// Development integration only. The native reward, script activation,
-// hybrid difficulty, address codec and chain selection consumers are not
-// yet adapted. Never use these constructors as production qualification.
+// Owner-selected forward boundary. Consensus is identical across build
+// profiles; runtime permissions and qualification are independent of these rules.
+constexpr int SESTOVI_MAINNET_ACTIVATION_HEIGHT{32000};
+constexpr int SESTOVI_RANDOMX_EPOCH_LENGTH{2048};
+
+
 class CSestoviParams final : public CChainParams
 {
 public:
-    explicit CSestoviParams(ChainType chain, int shield_test_height = std::numeric_limits<int>::max())
+    explicit CSestoviParams(ChainType chain, int shield_test_height = std::numeric_limits<int>::max(),
+                            bool test_hybrid_boundary = false)
     {
         const bool main = chain == ChainType::MAIN;
         const bool reg = chain == ChainType::REGTEST;
@@ -92,7 +96,8 @@ public:
         consensus.BIP65Height = std::numeric_limits<int>::max();
         consensus.BIP66Height = std::numeric_limits<int>::max();
         consensus.CSVHeight = std::numeric_limits<int>::max();
-        consensus.SegwitHeight = std::numeric_limits<int>::max();
+        consensus.SegwitHeight = main ? SESTOVI_MAINNET_ACTIVATION_HEIGHT : std::numeric_limits<int>::max();
+        if (main) consensus.quantumshield_activation_height = SESTOVI_MAINNET_ACTIVATION_HEIGHT;
         // Explicit regtest-only qualification, never a production activation override.
         if (shield_test_height != std::numeric_limits<int>::max()) {
             if (!reg || shield_test_height <= 0 || shield_test_height >= 1000)
@@ -102,10 +107,14 @@ public:
         }
         consensus.MinBIP9WarningHeight = std::numeric_limits<int>::max();
         DisableAllVersionBits(consensus);
-        // Do not inherit Aurzola's activation height or seed epoch.
-        // Native RandomX support is required; mainnet parameters need approval.
-        consensus.randomx_activation_height = -1;
-        consensus.randomx_seed_epoch_length = 0;
+        // Owner-selected common forward boundary. The standard 2048-block
+        // seed epoch is proposed for Sestovi; the first seed is block 31999.
+        if (test_hybrid_boundary &&
+            (!reg || shield_test_height <= 0 || shield_test_height >= 1000))
+            throw std::invalid_argument("Sestovi hybrid boundary test requires explicit isolated regtest height");
+        consensus.randomx_activation_height = main ? SESTOVI_MAINNET_ACTIVATION_HEIGHT :
+            test_hybrid_boundary ? shield_test_height : -1;
+        consensus.randomx_seed_epoch_length = (main || test_hybrid_boundary) ? SESTOVI_RANDOMX_EPOCH_LENGTH : 0;
 
         consensus.powLimit = main
             ? uint256{"00000fffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"}
@@ -172,10 +181,9 @@ public:
             base58Prefixes[EXT_PUBLIC_KEY] = {0x04,0x35,0x87,0xCF};
             base58Prefixes[EXT_SECRET_KEY] = {0x04,0x35,0x83,0x94};
         }
-        // CashAddr is not Bech32. Preserve the legacy HRP in its own field.
-        // Main/test native address namespaces remain unassigned pending owner review.
-        // The explicit regtest-only witness namespace is distinct from Zeus CashAddr.
-        bech32_hrp = reg && consensus.QuantumShieldActiveAt(shield_test_height) ? "sezqrt" : "";
+        // Preserve Zeus CashAddr and Base58. The proposed new native mainnet
+        // witness/Shield namespace is distinct from both legacy and regtest.
+        bech32_hrp = main ? "sest" : reg && consensus.QuantumShieldActiveAt(shield_test_height) ? "sezqrt" : "";
         m_hopium_cashaddr_prefix = main ? "zeus" : reg ? "zusreg" : "zustest";
         fDefaultConsistencyChecks = reg;
         m_is_mockable_chain = reg;
@@ -212,7 +220,7 @@ std::unique_ptr<const CChainParams> CChainParams::RegTest(const RegTestOptions& 
     const auto it = options.activation_heights.find(Consensus::DEPLOYMENT_SEGWIT);
     const int height = it == options.activation_heights.end() ?
         std::numeric_limits<int>::max() : it->second;
-    return std::make_unique<const CSestoviParams>(ChainType::REGTEST, height);
+    return std::make_unique<const CSestoviParams>(ChainType::REGTEST, height, options.sestovi_hybrid_boundary);
 }
 
 std::vector<int> CChainParams::GetAvailableSnapshotHeights() const

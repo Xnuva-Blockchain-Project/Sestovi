@@ -2824,12 +2824,24 @@ bool CWallet::TopUpKeyPool(unsigned int kpSize)
     return res;
 }
 
+bool CWallet::SestoviWitnessAvailable() const
+{
+    AssertLockHeld(cs_wallet);
+    // Preserve the previously qualified regtest wallet path. On mainnet,
+    // never advertise a native or wrapped witness receive family early.
+    return Params().GetChainType() != ChainType::MAIN ||
+        Params().GetConsensus().QuantumShieldActiveAt(m_last_block_processed_height);
+}
+
 util::Result<CTxDestination> CWallet::GetNewDestination(const OutputType type, const std::string& label)
 {
     LOCK(cs_wallet);
 
     if (!IsAurzolaWalletOutputType(type)) {
         return util::Error{Untranslated("Unsupported Aurzola wallet address type")};
+    }
+    if (type != OutputType::LEGACY && !SestoviWitnessAvailable()) {
+        return util::Error{Untranslated("Sestovi witness addresses are unavailable before mainnet activation.")};
     }
 
     auto spk_man = GetScriptPubKeyMan(type, /*internal=*/false);
@@ -2851,6 +2863,9 @@ util::Result<CTxDestination> CWallet::GetNewChangeDestination(const OutputType t
 
     if (!IsAurzolaWalletOutputType(type)) {
         return util::Error{Untranslated("Unsupported Aurzola wallet address type")};
+    }
+    if (type != OutputType::LEGACY && !SestoviWitnessAvailable()) {
+        return util::Error{Untranslated("Sestovi witness addresses are unavailable before mainnet activation.")};
     }
 
 

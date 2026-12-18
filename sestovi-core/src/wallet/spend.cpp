@@ -1098,6 +1098,23 @@ static util::Result<CreatedTransactionResult> CreateTransactionInternal(
         return util::Error{Untranslated("Unsupported Aurzola transaction change type")};
     }
 
+    // Before mainnet activation, do not construct wallet payments or change
+    // to native witness programs. A legacy P2SH recipient is indistinguishable
+    // from an externally constructed wrapped witness address.
+    if (!wallet.SestoviWitnessAvailable()) {
+        const auto is_witness = [](const CTxDestination& dest) {
+            int version;
+            std::vector<unsigned char> program;
+            return GetScriptForDestination(dest).IsWitnessProgram(version, program);
+        };
+        if (change_type != OutputType::LEGACY || is_witness(coin_control.destChange) ||
+            std::any_of(vecSend.begin(), vecSend.end(), [&](const CRecipient& recipient) {
+                return is_witness(recipient.dest);
+            })) {
+            return util::Error{Untranslated("Sestovi witness payments and change are unavailable before mainnet activation.")};
+        }
+    }
+
     // Explicit change destinations must also be historically supported.
     if (!std::holds_alternative<CNoDestination>(coin_control.destChange)
         && !std::holds_alternative<PKHash>(coin_control.destChange)

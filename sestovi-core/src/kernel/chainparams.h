@@ -155,6 +155,8 @@ public:
         std::unordered_map<Consensus::BuriedDeployment, int> activation_heights{};
         bool fastprune{false};
         bool enforce_bip94{false};
+        // Separate opt-in for full synthetic transition qualification.
+        bool sestovi_hybrid_boundary{false};
     };
 
     static std::unique_ptr<const CChainParams> RegTest(const RegTestOptions& options);

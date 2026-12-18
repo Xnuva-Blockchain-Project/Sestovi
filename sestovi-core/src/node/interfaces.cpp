@@ -796,7 +796,10 @@ public:
     bool shutdownRequested() override { return ShutdownRequested(m_node); }
     bool sestoviStakeSubmissionEnabled() const override
     {
-        return m_node.chainman && sestovi::producer::StakeSubmissionPolicyEnabled(*m_node.chainman);
+        const bool mainnet_opted_in = m_node.args &&
+            m_node.args->GetBoolArg("-sestoviproductioncandidate", false) &&
+            m_node.args->GetBoolArg("-enablemainnetstaking", false);
+        return m_node.chainman && sestovi::producer::StakeSubmissionPolicyEnabled(*m_node.chainman, mainnet_opted_in);
     }
     std::string checkLocalSestoviStake(const COutPoint& kernel, const CPubKey& pubkey,
         const SestoviInputSigner& sign_input, const SestoviBlockSigner& sign_block,
@@ -805,6 +808,9 @@ public:
         if (!m_node.chainman || shutdownRequested() || !sign_input || !sign_block)
             return "not-ready";
         auto& manager = chainman();
+        const bool mainnet_opted_in = m_node.args &&
+            m_node.args->GetBoolArg("-sestoviproductioncandidate", false) &&
+            m_node.args->GetBoolArg("-enablemainnetstaking", false);
         const auto transport_ready = [&] {
             if (shutdownRequested()) return false;
             if (sestovi::producer::IsLocalQualificationStakeRegtest(manager)) {
@@ -845,7 +851,7 @@ public:
             if (submit_guard && (tip->GetBlockTime() < now - 2 * 60 * 60 ||
                 !submit_guard(parent_id) ||
                 !sestovi::producer::StakeSubmissionPolicyReady(manager, tip,
-                    manager.IsInitialBlockDownload(), transport_ready()))) return "admission-not-ready";
+                    manager.IsInitialBlockDownload(), transport_ready(), mainnet_opted_in))) return "admission-not-ready";
             const asveru::consensus::StakeOriginReader origin =
                 [&](const CBlockIndex& ancestor, const COutPoint& outpoint)
                     -> std::optional<asveru::consensus::StakeOrigin> {
@@ -875,9 +881,9 @@ public:
             if (!submit_guard) return "validated-not-submitted";
         } // release cs_main before ProcessNewBlock
         const auto session_ready = [&] {
-            return !shutdownRequested() && submit_guard(candidate->hashPrevBlock);
+            return !shutdownRequested() && sestoviStakeSubmissionEnabled() && submit_guard(candidate->hashPrevBlock);
         };
-        return sestovi::producer::SubmitAuthenticatedStakeCandidate(manager, *candidate, session_ready, transport_ready)
+        return sestovi::producer::SubmitAuthenticatedStakeCandidate(manager, *candidate, session_ready, transport_ready, mainnet_opted_in)
             ? "accepted-active-chain" : "admission-not-accepted";
     }
     void initMessage(const std::string& message) override { ::uiInterface.InitMessage(message); }
@@ -1102,7 +1108,7 @@ public:
 
         BlockAssembler::Options assemble_options{options};
         assemble_options.has_mining_peer = [node = &m_node] {
-            return node->connman && node->connman->GetNodeCount(ConnectionDirection::Both) > 0;
+            return node->connman && node->connman->TryHasFullyConnectedPeer();
         };
         ApplyArgsManOptions(*Assert(m_node.args), assemble_options);
         return std::make_unique<BlockTemplateImpl>(assemble_options, BlockAssembler{chainman().ActiveChainstate(), context()->mempool.get(), assemble_options}.CreateNewBlock(), m_node);

@@ -13,6 +13,8 @@
 #include <banman.h>
 #include <blockfilter.h>
 #include <chain.h>
+#include <chain_identity_security.h>
+#include <coins.h>
 #include <chainparams.h>
 #include <chainparamsbase.h>
 #include <clientversion.h>
@@ -690,7 +692,11 @@ void SetupServerArgs(ArgsManager& argsman, bool can_listen_ipc)
 
 
     argsman.AddArg("-recoverstalemainnettip", "Permit manual native recovery mining only on the independently verified stale parent (default: 0). Requires enablemainnetmining. Does not start mining or change consensus.", ArgsManager::ALLOW_ANY, OptionsCategory::BLOCK_CREATION);
-    argsman.AddArg("-enablemainnetmining", "Permit manual native CPU mining on mainnet (default: 0). Does not start mining or change consensus activation.", ArgsManager::ALLOW_ANY, OptionsCategory::BLOCK_CREATION);
+    argsman.AddArg("-enablemainnetmining", "Permit manual native CPU mining and work templates on mainnet (default: 0). Does not start mining or change consensus activation.", ArgsManager::ALLOW_ANY, OptionsCategory::BLOCK_CREATION);
+#if SESTOVI_PRODUCTION_CANDIDATE
+    argsman.AddArg("-sestoviproductioncandidate", "Explicitly permit startup of the reviewed runnable mainnet candidate (default: 0). Requires an explicit absolute data directory.", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
+    argsman.AddArg("-enablemainnetstaking", "Permit manual selected-wallet staking on mainnet (default: 0). Does not start staking.", ArgsManager::ALLOW_ANY, OptionsCategory::BLOCK_CREATION);
+#endif
     argsman.AddArg("-blockmaxweight=<n>", strprintf("Set maximum BIP141 block weight (default: %d)", DEFAULT_BLOCK_MAX_WEIGHT), ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::BLOCK_CREATION);
     argsman.AddArg("-blockreservedweight=<n>", strprintf("Reserve space for the fixed-size block header plus the largest coinbase transaction the mining software may add to the block. Only affects mining RPC clients, not IPC clients. (default: %d).", DEFAULT_BLOCK_RESERVED_WEIGHT), ArgsManager::ALLOW_ANY, OptionsCategory::BLOCK_CREATION);
     argsman.AddArg("-blockmintxfee=<amt>", strprintf("Set lowest fee rate (in %s/kvB) for transactions to be included in block creation. (default: %s)", CURRENCY_UNIT, FormatMoney(DEFAULT_BLOCK_MIN_TX_FEE)), ArgsManager::ALLOW_ANY, OptionsCategory::BLOCK_CREATION);
@@ -958,6 +964,62 @@ static bool CheckSestoviLocalQualificationOptions(const ArgsManager& args)
 }
 #endif
 
+#if SESTOVI_PRODUCTION_CANDIDATE
+static bool CheckSestoviProductionOptions(const ArgsManager& args)
+{
+    if (!args.GetBoolArg("-sestoviproductioncandidate", false) ||
+        Params().GetChainType() != ChainType::MAIN ||
+        !args.IsArgSet("-datadir") || !args.GetPathArg("-datadir").is_absolute()) {
+        return InitError(Untranslated("Sestovi production candidate requires explicit -sestoviproductioncandidate=1, mainnet, and an absolute -datadir."));
+    }
+    if (fs::exists(args.GetDataDirNet() / "SESTOVI_LOCAL_QUALIFICATION_ONLY") ||
+        fs::exists(args.GetDataDirNet() / "SESTOVI_OFFLINE_REPLAY_ONLY")) {
+        return InitError(Untranslated("Sestovi production candidate cannot open a marked qualification or offline replay directory."));
+    }
+    // First runnable profile uses an archival, fully validated Sestovi data
+    // directory. Legacy wallet migration and chainstate import stay separate.
+    if (args.GetArg("-assumevalid", "0") != "0" || args.GetIntArg("-prune", 0) != 0 ||
+        args.GetBoolArg("-reindex", false) || args.GetBoolArg("-reindex-chainstate", false) ||
+        args.GetBoolArg("-recoverstalemainnettip", false) ||
+        !args.GetArgs("-loadblock").empty() || !args.GetArgs("-blocksdir").empty() ||
+        !args.GetArgs("-walletdir").empty()) {
+        return InitError(Untranslated("Sestovi production candidate requires full scripts, archival storage, no implicit recovery or import, and blocks/wallets in the selected Sestovi data directory."));
+    }
+    // P2P is independent from RPC. The candidate never exposes public RPC.
+    for (const auto& bind : args.GetArgs("-rpcbind")) {
+        if (bind != "127.0.0.1" && bind != "::1" && bind != "[::1]") {
+            return InitError(Untranslated("Sestovi production candidate permits only literal loopback RPC bind addresses; configure ports with -rpcport."));
+        }
+    }
+    for (const auto& allow : args.GetArgs("-rpcallowip")) {
+        if (allow != "127.0.0.1" && allow != "127.0.0.1/32" && allow != "::1" && allow != "::1/128") {
+            return InitError(Untranslated("Sestovi production candidate permits only loopback RPC clients."));
+        }
+    }
+    return true;
+}
+
+static bool CheckSestoviProductionHistory(ChainstateManager& chainman)
+{
+    LOCK(cs_main);
+    const auto& policy = aurzola::security::MAINNET_CHAIN_IDENTITY_POLICY;
+    const auto expected = uint256::FromHex(policy.genesis_hash);
+    const auto* tip = chainman.ActiveTip();
+    if (!expected || chainman.GetConsensus().hashGenesisBlock != *expected ||
+        !aurzola::security::MatchesKnownHistory(policy, tip)) {
+        return false;
+    }
+    // New empty data directories may sync. Any connected tip must refer to
+    // the current UTXO view; genesis intentionally lacks script-valid status.
+    if (!tip) return true;
+    auto& view = chainman.ActiveChainstate();
+    return view.CanFlushToDisk() && view.CoinsTip().GetBestBlock() == tip->GetBlockHash() &&
+        (tip->nHeight == 0 || tip->IsValid(BLOCK_VALID_SCRIPTS)) &&
+        (tip->nStatus & BLOCK_ASVERU_MODIFIER_KNOWN) &&
+        (tip->nStatus & BLOCK_ASVERU_PROOF_KNOWN);
+}
+#endif
+
 bool AppInitParameterInteraction(const ArgsManager& args)
 {
 #if SESTOVI_ENGINEERING_COMPILE_ONLY
@@ -965,6 +1027,9 @@ bool AppInitParameterInteraction(const ArgsManager& args)
 #endif
 #if SESTOVI_LOCAL_QUALIFICATION_ONLY
     if (!CheckSestoviLocalQualificationOptions(args)) return false;
+#endif
+#if SESTOVI_PRODUCTION_CANDIDATE
+    if (!CheckSestoviProductionOptions(args)) return false;
 #endif
     const CChainParams& chainparams = Params();
     // ********************************************************* Step 2: parameter interactions
@@ -1475,6 +1540,9 @@ bool AppInitMain(NodeContext& node, interfaces::BlockAndHeaderTipInfo* tip_info)
 #if SESTOVI_LOCAL_QUALIFICATION_ONLY
     if (!CheckSestoviLocalQualificationOptions(args)) return false;
 #endif
+#if SESTOVI_PRODUCTION_CANDIDATE
+    if (!CheckSestoviProductionOptions(args)) return false;
+#endif
     const CChainParams& chainparams = Params();
 
     auto opt_max_upload = ParseByteUnits(args.GetArg("-maxuploadtarget", DEFAULT_MAX_UPLOAD_TARGET), ByteUnit::M);
@@ -1912,6 +1980,10 @@ bool AppInitMain(NodeContext& node, interfaces::BlockAndHeaderTipInfo* tip_info)
         kernel_cache_sizes,
         args);
     if (status == ChainstateLoadStatus::FAILURE && !do_reindex && !ShutdownRequested(node)) {
+#if SESTOVI_PRODUCTION_CANDIDATE
+        // Never offer an automatic reindex of a candidate data directory.
+        return InitError(error);
+#endif
         // suggest a reindex
         bool do_retry{HasTestOption(args, "reindex_after_failure_noninteractive_yes") ||
             uiInterface.ThreadSafeQuestion(
@@ -1944,6 +2016,11 @@ bool AppInitMain(NodeContext& node, interfaces::BlockAndHeaderTipInfo* tip_info)
     }
 
     ChainstateManager& chainman = *Assert(node.chainman);
+#if SESTOVI_PRODUCTION_CANDIDATE
+    if (!CheckSestoviProductionHistory(chainman)) {
+        return InitError(Untranslated("Sestovi production candidate: loaded history or validated UTXO metadata does not match the corroborated Zeus chain."));
+    }
+#endif
     auto& kernel_notifications{*Assert(node.notifications)};
 
     assert(!node.peerman);
@@ -2127,6 +2204,11 @@ bool AppInitMain(NodeContext& node, interfaces::BlockAndHeaderTipInfo* tip_info)
 
     // ********************************************************* Step 12: start node
 
+#if SESTOVI_PRODUCTION_CANDIDATE
+    if (!CheckSestoviProductionHistory(chainman)) {
+        return InitError(Untranslated("Sestovi production candidate: chain identity/readiness check failed before P2P startup."));
+    }
+#endif
     int64_t best_block_time{};
     {
         LOCK(chainman.GetMutex());

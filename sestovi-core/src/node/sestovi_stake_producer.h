@@ -21,13 +21,14 @@ std::optional<CBlock> BuildSignedStakeCandidate(
     const WitnessCommitmentBuilder& witness_commitment = {})
     EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
 // Regtest submission exists only in the explicitly compiled local qualification
-// profile, for the pinned Sestovi regtest identity. Mainnet uses its existing policy.
+// profile, for the pinned Sestovi regtest identity. Mainnet additionally
+// requires the runnable build profile and an explicit node startup opt-in.
 bool IsLocalQualificationStakeRegtest(const ChainstateManager& manager);
-bool StakeSubmissionPolicyEnabled(const ChainstateManager& manager);
+bool StakeSubmissionPolicyEnabled(const ChainstateManager& manager, bool mainnet_opted_in = false);
 // Caller holds cs_main; transport_ready means a real peer on mainnet or
 // explicit disabled transport in the local qualification regtest profile.
 bool StakeSubmissionPolicyReady(const ChainstateManager& manager,
-    const CBlockIndex* tip, bool initial_download, bool transport_ready)
+    const CBlockIndex* tip, bool initial_download, bool transport_ready, bool mainnet_opted_in = false)
     EXCLUSIVE_LOCKS_REQUIRED(::cs_main);
 // Local admission entry point; never called by validation-only controls.
 // Both callbacks must be nonblocking readiness checks safe under cs_main.
@@ -37,6 +38,7 @@ bool StakeSubmissionPolicyReady(const ChainstateManager& manager,
 bool SubmitAuthenticatedStakeCandidate(
     ChainstateManager& manager, const CBlock& block,
     const std::function<bool()>& session_guard,
-    const std::function<bool()>& transport_ready)
+    const std::function<bool()>& transport_ready,
+    bool mainnet_opted_in = false)
     LOCKS_EXCLUDED(::cs_main);
 }

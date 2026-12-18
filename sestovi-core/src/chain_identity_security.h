@@ -1,6 +1,7 @@
 #ifndef AURZOLA_CHAIN_IDENTITY_SECURITY_H
 #define AURZOLA_CHAIN_IDENTITY_SECURITY_H
 
+#include <bitcoin-build-config.h>
 #include <arith_uint256.h>
 #include <chain.h>
 #include <uint256.h>
@@ -22,26 +23,23 @@ struct ChainIdentityPolicy {
 
 // Sestovi historical anchor corroborated by operator RPC evidence from T620,
 // Node01 and Contabo at their common height 31319 on 2026-12-18.
-// Full-script replay, wallet preservation and producer admission still require
-// qualification. This branch cannot authorize templates or stake admission.
+// Full-script replay and isolated wallet/producer qualification were accepted
+// at 8a1a79f. Only the distinct runnable profile can authorize production.
 inline constexpr ChainIdentityPolicy MAINNET_CHAIN_IDENTITY_POLICY{
     /* buried_anchor_height = */ 22339,
     /* genesis_hash = */ "000007a830306520fa2efc02258706ec6bac5514f6396b9313df676ac498e8ee",
     /* block1_hash = */ "381e0b6ab223358f91579a4b60c661701741ae29fd53f0cc480006e6fdcfacb0",
     /* buried_anchor_hash = */ "0d623eb2b5d8d66b6ba280a9828da566fe43edd607144151f02322db7cc4397b",
     /* minimum_chainwork = */ "000000000000000000000000000000000000000000000000349818f2431d5788",
-    /* production_block_creation_enabled = */ false,
+    /* production_block_creation_enabled = */ SESTOVI_PRODUCTION_CANDIDATE != 0,
 };
 
-// Caller holds cs_main when inspecting the live block index.
-// The explicit policy parameter permits isolated positive and negative tests.
-inline bool CanCreateProductionBlock(const ChainIdentityPolicy& policy,
-                                     const CBlockIndex* tip, bool initial_download,
-                                     bool has_peer)
+// Caller holds cs_main when inspecting live indexes. A fresh or partially
+// synced node may continue syncing, but every available known-height anchor
+// must agree. This is a local startup/producer check, not chain selection.
+inline bool MatchesKnownHistory(const ChainIdentityPolicy& policy, const CBlockIndex* tip)
 {
-    if (!policy.production_block_creation_enabled || initial_download ||
-        !has_peer || !tip || policy.buried_anchor_height < 1 ||
-        tip->nHeight < policy.buried_anchor_height) return false;
+    if (policy.buried_anchor_height < 1) return false;
 
     const auto genesis_hash = uint256::FromHex(policy.genesis_hash);
     const auto block1_hash = uint256::FromHex(policy.block1_hash);
@@ -51,14 +49,29 @@ inline bool CanCreateProductionBlock(const ChainIdentityPolicy& policy,
         genesis_hash->IsNull() || block1_hash->IsNull() ||
         anchor_hash->IsNull() || work->IsNull()) return false;
 
-    const auto* genesis = tip->GetAncestor(0);
-    const auto* block1 = tip->GetAncestor(1);
+    if (!tip) return true; // no connected blocks yet; not producer-ready
+    if (tip->nHeight < 0) return false;
+    const auto matches = [](const CBlockIndex* index, const uint256& expected) {
+        return index && index->phashBlock && index->GetBlockHash() == expected;
+    };
+    if (!matches(tip->GetAncestor(0), *genesis_hash)) return false;
+    if (tip->nHeight >= 1 && !matches(tip->GetAncestor(1), *block1_hash)) return false;
+    if (tip->nHeight < policy.buried_anchor_height) return true;
     const auto* anchor = tip->GetAncestor(policy.buried_anchor_height);
-    return genesis && genesis->phashBlock && genesis->GetBlockHash() == *genesis_hash &&
-           block1 && block1->phashBlock && block1->GetBlockHash() == *block1_hash &&
-           anchor && anchor->phashBlock && anchor->GetBlockHash() == *anchor_hash &&
+    return matches(anchor, *anchor_hash) &&
            anchor->nChainWork >= UintToArith256(*work) &&
            tip->nChainWork >= UintToArith256(*work);
+}
+
+// Producers additionally require the complete historical anchor, a real
+// connected peer and readiness. The compile-time profile alone is not consent.
+inline bool CanCreateProductionBlock(const ChainIdentityPolicy& policy,
+                                     const CBlockIndex* tip, bool initial_download,
+                                     bool has_peer)
+{
+    return policy.production_block_creation_enabled && !initial_download &&
+        has_peer && tip && tip->nHeight >= policy.buried_anchor_height &&
+        MatchesKnownHistory(policy, tip);
 }
 
 // Local, explicitly opted-in recovery for one independently corroborated parent.

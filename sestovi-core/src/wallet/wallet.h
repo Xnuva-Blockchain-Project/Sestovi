@@ -1015,6 +1015,10 @@ public:
     bool HasEncryptionKeys() const override;
     bool HaveCryptedKeys() const;
 
+    // Mainnet wallet witness creation is unavailable until the wallet has
+    // processed the common forward activation boundary.
+    bool SestoviWitnessAvailable() const EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
+
     /** Get last block processed height */
     int GetLastBlockHeight() const EXCLUSIVE_LOCKS_REQUIRED(cs_wallet)
     {

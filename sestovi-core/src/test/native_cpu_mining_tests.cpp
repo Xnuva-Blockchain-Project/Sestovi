@@ -214,5 +214,12 @@ BOOST_AUTO_TEST_CASE(default_disabled_and_unsynchronised_rejected)
     m_node.args->ForceSetArg("-enablemainnetmining","1");
     BOOST_CHECK(!node::CpuMiningReady(m_node));
     BOOST_CHECK_THROW(node::CpuMiningSession(m_node,script,2),std::runtime_error);
+    m_node.args->ForceSetArg("-sestoviproductioncandidate","1");
+    BOOST_CHECK(!node::CpuMiningReady(m_node)); // opt-in without a real peer or anchor
+    BOOST_CHECK_EQUAL(sestovi::producer::StakeSubmissionPolicyEnabled(*m_node.chainman, true),
+                      SESTOVI_PRODUCTION_CANDIDATE != 0);
+    LOCK(cs_main);
+    BOOST_CHECK(!sestovi::producer::StakeSubmissionPolicyReady(*m_node.chainman,
+        m_node.chainman->ActiveTip(), false, true, true));
 }
 BOOST_AUTO_TEST_SUITE_END()

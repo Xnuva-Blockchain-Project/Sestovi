@@ -110,6 +110,11 @@ BlockAssembler::BlockAssembler(Chainstate& chainstate, const CTxMemPool* mempool
 
 void ApplyArgsManOptions(const ArgsManager& args, BlockAssembler::Options& options)
 {
+    // Mainnet templates require explicit authorization as well as canonical
+    // readiness. Regtest and offline qualification remain independent.
+    options.allow_mainnet_mining =
+        args.GetBoolArg("-sestoviproductioncandidate", false) &&
+        args.GetBoolArg("-enablemainnetmining", false);
     // Block resource limits
     options.nBlockMaxWeight = args.GetIntArg("-blockmaxweight", options.nBlockMaxWeight);
     if (const auto blockmintxfee{args.GetArg("-blockmintxfee")}) {
@@ -154,7 +159,9 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock()
         auto& chainman = m_chainstate.m_chainman;
         const bool has_peer = m_options.has_mining_peer && m_options.has_mining_peer();
         const bool loading = chainman.m_blockman.LoadingBlocks();
-        const bool normal_ready = !loading && pindexPrev &&
+        const bool normal_ready = m_options.allow_mainnet_mining && !chainman.m_interrupt &&
+            !loading && pindexPrev &&
+            m_chainstate.CanFlushToDisk() && m_chainstate.CoinsTip().GetBestBlock() == pindexPrev->GetBlockHash() &&
             pindexPrev->IsValid(BLOCK_VALID_SCRIPTS) &&
             pindexPrev->GetBlockTime() >= GetTime() - 2 * 60 * 60 &&
             pindexPrev == chainman.m_best_header &&
@@ -165,7 +172,7 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock()
             aurzola::security::MAINNET_CHAIN_IDENTITY_POLICY,
             aurzola::security::MAINNET_STALE_TIP_RECOVERY, pindexPrev,
             chainman.m_best_header, loading, has_peer,
-            m_options.allow_stale_tip_recovery, GetTime());
+            m_options.allow_mainnet_mining && m_options.allow_stale_tip_recovery, GetTime());
         if (chainparams.GetChainType() != ChainType::MAIN) {
             throw std::runtime_error("Sestovi: production block creation unsupported on this network");
         }

@@ -100,15 +100,15 @@ bool IsLocalQualificationStakeRegtest(const ChainstateManager& manager)
 #endif
 }
 
-bool StakeSubmissionPolicyEnabled(const ChainstateManager& manager)
+bool StakeSubmissionPolicyEnabled(const ChainstateManager& manager, bool mainnet_opted_in)
 {
     return IsLocalQualificationStakeRegtest(manager) ||
-        (manager.GetParams().GetChainType() == ChainType::MAIN &&
+        (mainnet_opted_in && manager.GetParams().GetChainType() == ChainType::MAIN &&
          aurzola::security::MAINNET_CHAIN_IDENTITY_POLICY.production_block_creation_enabled);
 }
 
 bool StakeSubmissionPolicyReady(const ChainstateManager& manager,
-    const CBlockIndex* tip, bool initial_download, bool transport_ready)
+    const CBlockIndex* tip, bool initial_download, bool transport_ready, bool mainnet_opted_in)
 {
     AssertLockHeld(::cs_main);
     if (IsLocalQualificationStakeRegtest(manager)) {
@@ -117,7 +117,7 @@ bool StakeSubmissionPolicyReady(const ChainstateManager& manager,
         return genesis && genesis->phashBlock &&
             genesis->GetBlockHash() == manager.GetConsensus().hashGenesisBlock;
     }
-    return manager.GetParams().GetChainType() == ChainType::MAIN &&
+    return mainnet_opted_in && manager.GetParams().GetChainType() == ChainType::MAIN &&
         aurzola::security::CanCreateProductionBlock(
             aurzola::security::MAINNET_CHAIN_IDENTITY_POLICY, tip,
             initial_download, transport_ready);
@@ -126,9 +126,9 @@ bool StakeSubmissionPolicyReady(const ChainstateManager& manager,
 bool SubmitAuthenticatedStakeCandidate(
     ChainstateManager& manager, const CBlock& block,
     const std::function<bool()>& session_guard,
-    const std::function<bool()>& transport_ready)
+    const std::function<bool()>& transport_ready, bool mainnet_opted_in)
 {
-    if (!StakeSubmissionPolicyEnabled(manager) || !session_guard || !transport_ready ||
+    if (!StakeSubmissionPolicyEnabled(manager, mainnet_opted_in) || !session_guard || !transport_ready ||
         !session_guard() || !transport_ready() || !block.IsProofOfStake()) return false;
     const auto admission = [&] {
         AssertLockHeld(::cs_main);
@@ -138,7 +138,7 @@ bool SubmitAuthenticatedStakeCandidate(
             tip->GetBlockTime() >= GetTime() - 2 * 60 * 60 &&
             tip->GetBlockHash() == block.hashPrevBlock && session_guard() &&
             StakeSubmissionPolicyReady(manager, tip,
-                manager.IsInitialBlockDownload(), transport_ready());
+                manager.IsInitialBlockDownload(), transport_ready(), mainnet_opted_in);
     };
     // Full validation and independently rechecked admission are mandatory
     // for both local qualification and any future separately approved mainnet policy.
