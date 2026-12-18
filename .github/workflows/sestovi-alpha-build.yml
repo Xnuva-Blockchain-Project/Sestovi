@@ -172,23 +172,23 @@ jobs:
           esac
           make -j2
           make install_sw
-      - name: Prepare test-only IPC threshold round-trip probe
+      - name: Prepare test-only IPC threshold wire probe
         run: |
           set -euxo pipefail
           python3 - <<'PY'
           from pathlib import Path
-          root = Path("sestovi-core/src/ipc/test")
-          def replace(name, old, new):
-              p = root / name
-              s = p.read_text()
-              assert s.count(old) == 1
-              p.write_text(s.replace(old, new))
-          replace("ipc_test.capnp", "    passScript @5 (arg :Data) -> (result :Data);", "    passScript @5 (arg :Data) -> (result :Data);\n    feeThreshold @6 (options :Mining.BlockWaitOptions) -> (result :Int64);")
-          replace("ipc_test.h", "#include <primitives/transaction.h>", "#include <node/types.h>\n#include <primitives/transaction.h>")
-          replace("ipc_test.h", "    int add(int a, int b)", "    int64_t feeThreshold(node::BlockWaitOptions options) { return options.fee_threshold; }\n    int add(int a, int b)")
-          replace("ipc_test.cpp", "    BOOST_CHECK_EQUAL(foo->add(1, 2), 3);", "    BOOST_CHECK_EQUAL(foo->add(1, 2), 3);\n    node::BlockWaitOptions options{};\n    BOOST_CHECK_EQUAL(foo->feeThreshold(options), MAX_MONEY);\n    options.fee_threshold = 12345;\n    BOOST_CHECK_EQUAL(foo->feeThreshold(options), 12345);")
+          p = Path("sestovi-core/src/ipc/test/ipc_test.cpp")
+          s = p.read_text(encoding="utf-8")
+          includes = "#include <future>\n"
+          assert s.count(includes) == 1
+          s = s.replace(includes, "#include <capnp/rpc-twoparty.h>\n#include <kj/async-io.h>\n#include <cstdint>\n#include <vector>\n\n" + includes)
+          anchor = "void IpcPipeTest()\n{\n"
+          assert s.count(anchor) == 1
+          helper = "static void IpcMiningThresholdWireTest()\n{\n    using Template = ipc::capnp::messages::BlockTemplate;\n    class ThresholdServer final : public Template::Server {\n    public:\n        explicit ThresholdServer(std::vector<std::int64_t>& seen) : m_seen(seen) {}\n        kj::Promise<void> waitNext(WaitNextContext context) override\n        {\n            m_seen.push_back(context.getParams().getOptions().getFeeThreshold());\n            return kj::READY_NOW;\n        }\n    private:\n        std::vector<std::int64_t>& m_seen;\n    };\n\n    std::vector<std::int64_t> seen;\n    auto io = kj::setupAsyncIo();\n    auto pipe = io.provider->newTwoWayPipe();\n    Template::Client bootstrap{kj::heap<ThresholdServer>(seen)};\n    capnp::TwoPartyServer server(kj::mv(bootstrap));\n    server.accept(kj::mv(pipe.ends[1]));\n    capnp::TwoPartyClient client(*pipe.ends[0]);\n    auto remote = client.bootstrap().castAs<Template>();\n    {\n        auto req = remote.waitNextRequest();\n        req.initOptions(); // Leave feeThreshold unset on the wire.\n        req.send().wait(io.waitScope);\n    }\n    {\n        auto req = remote.waitNextRequest();\n        req.initOptions().setFeeThreshold(12345);\n        req.send().wait(io.waitScope);\n    }\n    BOOST_REQUIRE_EQUAL(seen.size(), 2U);\n    BOOST_CHECK_EQUAL(seen[0], MAX_MONEY);\n    BOOST_CHECK_EQUAL(seen[1], 12345);\n}\n\n"
+          s = s.replace(anchor, helper + anchor + "    IpcMiningThresholdWireTest();\n")
+          p.write_text(s, encoding="utf-8")
           PY
-          git diff -- sestovi-core/src/ipc/test > evidence/ipc-test-only.patch
+          git diff -- sestovi-core/src/ipc/test/ipc_test.cpp > evidence/ipc-test-only.patch
           test -s evidence/ipc-test-only.patch
       - name: Configure and build qualification executables
         run: |
@@ -225,8 +225,9 @@ jobs:
           grep -qx 'ASVERU_PRODUCTION_QUALIFICATION:BOOL=ON' build/CMakeCache.txt
           grep -qx 'BUILD_TESTS:BOOL=ON' build/CMakeCache.txt
           cp build/CMakeCache.txt evidence/
+          cmake --build build --parallel 2 --target bitcoin_ipc_test 2>&1 | tee evidence/ipc-probe-build.log
           cmake --build build --parallel 2 --target src/qt/localisation/xnuva_core_gui/translations.cpp 2>&1 | tee evidence/localisation.log
-          cmake --build build --parallel 2 --target xnuva_daemon xnuva_rpc_cli xnuva_wallet_gui xnuva_wallet_tool bitcoin_ipc_test test_bitcoin 2>&1 | tee evidence/build.log
+          cmake --build build --parallel 2 --target xnuva_daemon xnuva_rpc_cli xnuva_wallet_gui xnuva_wallet_tool test_bitcoin 2>&1 | tee evidence/build.log
       - name: Run focused IPC regression
         run: |
           set -euxo pipefail
