@@ -34,7 +34,9 @@ extern std::atomic<bool> g_used_g_prng;
 template <RandomNumberGenerator Rng>
 inline CAmount RandMoney(Rng&& rng)
 {
-    return CAmount{rng.randrange(MAX_MONEY + 1)};
+    // Use an unsigned exclusive bound: MAX_MONEY is INT64_MAX on Zeus.
+    // The highest possible result is MAX_MONEY, so the conversion is safe.
+    return static_cast<CAmount>(rng.randrange(static_cast<uint64_t>(MAX_MONEY) + uint64_t{1}));
 }
 
 #endif // BITCOIN_TEST_UTIL_RANDOM_H
