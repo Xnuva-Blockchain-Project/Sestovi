@@ -27,7 +27,7 @@ jobs:
     env:
       PLATFORM: ${{ matrix.platform }}
       HOST: ${{ matrix.host }}
-      SOURCE_SHA: 51ebbcb3c187b7fc99d0a114faf3d3f243b4a521
+      SOURCE_SHA: a221c7c56354506f0a5b35a45e38ab7ef59a34f6
       WORKFLOW_SHA: ${{ github.workflow_sha }}
       CAPNP_SHA: 77dbc13ca82d9c87ddb4581dd49559d45b63096433d3dadea08b7f31b360a5ba
       SSL_SHA: 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
@@ -172,6 +172,24 @@ jobs:
           esac
           make -j2
           make install_sw
+      - name: Prepare test-only IPC threshold round-trip probe
+        run: |
+          set -euxo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          root = Path("sestovi-core/src/ipc/test")
+          def replace(name, old, new):
+              p = root / name
+              s = p.read_text()
+              assert s.count(old) == 1
+              p.write_text(s.replace(old, new))
+          replace("ipc_test.capnp", "    passScript @5 (arg :Data) -> (result :Data);", "    passScript @5 (arg :Data) -> (result :Data);\n    feeThreshold @6 (options :Mining.BlockWaitOptions) -> (result :Int64);")
+          replace("ipc_test.h", "#include <primitives/transaction.h>", "#include <node/types.h>\n#include <primitives/transaction.h>")
+          replace("ipc_test.h", "    int add(int a, int b)", "    int64_t feeThreshold(node::BlockWaitOptions options) { return options.fee_threshold; }\n    int add(int a, int b)")
+          replace("ipc_test.cpp", "    BOOST_CHECK_EQUAL(foo->add(1, 2), 3);", "    BOOST_CHECK_EQUAL(foo->add(1, 2), 3);\n    node::BlockWaitOptions options{};\n    BOOST_CHECK_EQUAL(foo->feeThreshold(options), MAX_MONEY);\n    options.fee_threshold = 12345;\n    BOOST_CHECK_EQUAL(foo->feeThreshold(options), 12345);")
+          PY
+          git diff -- sestovi-core/src/ipc/test > evidence/ipc-test-only.patch
+          test -s evidence/ipc-test-only.patch
       - name: Configure and build qualification executables
         run: |
           set -euxo pipefail
@@ -208,7 +226,11 @@ jobs:
           grep -qx 'BUILD_TESTS:BOOL=ON' build/CMakeCache.txt
           cp build/CMakeCache.txt evidence/
           cmake --build build --parallel 2 --target src/qt/localisation/xnuva_core_gui/translations.cpp 2>&1 | tee evidence/localisation.log
-          cmake --build build --parallel 2 --target xnuva_daemon xnuva_rpc_cli xnuva_wallet_gui xnuva_wallet_tool test_bitcoin 2>&1 | tee evidence/build.log
+          cmake --build build --parallel 2 --target xnuva_daemon xnuva_rpc_cli xnuva_wallet_gui xnuva_wallet_tool bitcoin_ipc_test test_bitcoin 2>&1 | tee evidence/build.log
+      - name: Run focused IPC regression
+        run: |
+          set -euxo pipefail
+          build/bin/test_bitcoin --run_test=ipc_tests --log_level=all 2>&1 | tee evidence/ipc-regression.log
       - name: Archive production candidate executables
         run: |
           set -euxo pipefail
