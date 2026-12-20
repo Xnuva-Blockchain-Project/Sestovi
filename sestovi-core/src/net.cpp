@@ -25,6 +25,7 @@
 #include <netbase.h>
 #include <node/eviction.h>
 #include <node/interface_ui.h>
+#include <node/peer_qualification_slots.h>
 #include <protocol.h>
 #include <random.h>
 #include <scheduler.h>
@@ -3502,6 +3503,15 @@ bool CConnman::Start(CScheduler& scheduler, const Options& connOptions)
     LogInfo("Sestovi local qualification: P2P startup suppressed\n");
     return true;
 #endif
+
+    const int manual_outbound = static_cast<int>(connOptions.m_specified_outgoing.size());
+    if (const auto inbound = node::QualificationInboundSlots(
+            connOptions.m_isolated_peer_qualification, m_use_addrman_outgoing,
+            m_max_automatic_connections, manual_outbound)) {
+        m_max_inbound = *inbound;
+        LogInfo("Peer qualification: %i inbound slots, %i configured manual outbound peers\n",
+                m_max_inbound, manual_outbound);
+    }
 
     if (fListen && !InitBinds(connOptions)) {
         if (m_client_interface) {
